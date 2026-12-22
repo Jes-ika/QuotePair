@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  verifyQuote,
-  verifyVerdict,
-  verifyVerdicts,
-  isGap,
-  type RawVerdict,
-} from "./verdicts";
+import { isGap, matchTier, verifyQuote, verifyVerdict, verifyVerdicts, type RawVerdict } from "./verdicts";
 
 const TRANSCRIPT =
   "So basically photosynthesis is how plants make their own food. The chlorophyll in the leaves " +
@@ -29,52 +23,58 @@ const v = (over: Partial<RawVerdict>): RawVerdict => ({
   ...over,
 });
 
-describe("verifyQuote tiers", () => {
-  it("accepts an exact substring", () => {
-    expect(verifyQuote("captures sunlight", TRANSCRIPT)?.tier).toBe("exact");
+const SAID = "The chlorophyll in the leaves captures sunlight";
+const NOTED = "Chlorophyll absorbs light energy";
+
+describe("matchTier", () => {
+  it("is exact for a byte-for-byte substring", () => {
+    expect(matchTier("captures sunlight", TRANSCRIPT)).toBe("exact");
   });
 
-  it("accepts after whitespace collapse, tagged normalized", () => {
-    const joined = TRANSCRIPT.replace(/captured?\s+sunlight/, "captures   sunlight");
-    // simulate a source with doubled spaces vs a single-space quote
-    const source = "the leaves captures    sunlight and converts";
-    const out = verifyQuote("captures sunlight", source);
-    expect(out?.tier).toBe("normalized");
-    expect(joined).toBeDefined();
+  it("is normalized when only runs of whitespace differ", () => {
+    expect(matchTier("captures sunlight", "the leaves captures    sunlight and converts")).toBe("normalized");
   });
 
-  it("accepts case differences only as ci_normalized", () => {
-    const out = verifyQuote("Captures Sunlight", TRANSCRIPT);
-    expect(out?.tier).toBe("ci_normalized");
+  it("is ci_normalized when only case or curly quotes differ", () => {
+    expect(matchTier("Captures Sunlight", TRANSCRIPT)).toBe("ci_normalized");
+    expect(matchTier('"cell." This', '\u201ccell.\u201d This')).toBe("ci_normalized");
   });
 
-  it("rejects a quote absent from the source", () => {
-    expect(verifyQuote("respiration creates ATP", TRANSCRIPT)).toBeNull();
+  it("is null for a quote that is not in the source, or is empty", () => {
+    expect(matchTier("respiration creates ATP", TRANSCRIPT)).toBeNull();
+    expect(matchTier("", TRANSCRIPT)).toBeNull();
+    expect(matchTier("   ", TRANSCRIPT)).toBeNull();
+  });
+});
+
+describe("verifyQuote", () => {
+  it("returns the quote with its tier and location", () => {
+    expect(verifyQuote("captures sunlight", TRANSCRIPT, { unit: 3, scope: "phrase", context: "line" })).toEqual({
+      text: "captures sunlight",
+      tier: "exact",
+      unit: 3,
+      scope: "phrase",
+      context: "line",
+    });
   });
 
-  it("treats empty/whitespace quotes as absent", () => {
+  it("defaults location fields when none are given", () => {
+    expect(verifyQuote("captures sunlight", TRANSCRIPT)).toMatchObject({ unit: null, scope: "phrase", context: null });
+  });
+
+  it("is null for absent quotes", () => {
     expect(verifyQuote("", TRANSCRIPT)).toBeNull();
-    expect(verifyQuote("   ", TRANSCRIPT)).toBeNull();
     expect(verifyQuote(null, TRANSCRIPT)).toBeNull();
+    expect(verifyQuote("never said", TRANSCRIPT)).toBeNull();
   });
 });
 
 describe("verdict table requirements", () => {
   it("keeps covered with both quotes verified", () => {
-    const out = verifyVerdict(
-      v({
-        kind: "covered",
-        concept: "role of chlorophyll",
-        transcriptQuote: "The chlorophyll in the leaves captures sunlight",
-        noteQuote: "Chlorophyll absorbs light energy",
-      }),
-      TRANSCRIPT,
-      NOTES,
-    );
+    const out = verifyVerdict(v({ kind: "covered", concept: "role of chlorophyll", transcriptQuote: SAID, noteQuote: NOTED }), TRANSCRIPT, NOTES);
     expect("verdict" in out).toBe(true);
     if ("verdict" in out) {
       expect(out.verdict.kind).toBe("covered");
-      expect(out.verdict.degradedFrom).toBeNull();
       expect(out.verdict.transcriptQuote?.tier).toBe("exact");
       expect(out.verdict.noteQuote?.tier).toBe("exact");
       expect(isGap(out.verdict)).toBe(false);
@@ -92,11 +92,7 @@ describe("verdict table requirements", () => {
       TRANSCRIPT,
       NOTES,
     );
-    expect("verdict" in out).toBe(true);
-    if ("verdict" in out) {
-      expect(out.verdict.kind).toBe("contradicts");
-      expect(isGap(out.verdict)).toBe(true);
-    }
+    expect("verdict" in out && out.verdict.kind).toBe("contradicts");
   });
 
   it("keeps missing with only a note quote, stripping a forbidden transcript quote", () => {
@@ -113,8 +109,9 @@ describe("verdict table requirements", () => {
     expect("verdict" in out).toBe(true);
     if ("verdict" in out) {
       expect(out.verdict.kind).toBe("missing");
-      expect(out.verdict.transcriptQuote).toBeNull(); // stripped, not trusted
+      expect(out.verdict.transcriptQuote).toBeNull();
       expect(out.verdict.noteQuote?.tier).toBe("exact");
+      expect(isGap(out.verdict)).toBe(true);
     }
   });
 
@@ -124,7 +121,7 @@ describe("verdict table requirements", () => {
         kind: "not_in_notes",
         concept: "claim about nocturnal photosynthesis",
         transcriptQuote: "Oxygen is released as a by-product",
-        noteQuote: "Chlorophyll absorbs light energy", // forbidden -> stripped
+        noteQuote: NOTED, // forbidden -> stripped
       }),
       TRANSCRIPT,
       NOTES,
@@ -133,109 +130,114 @@ describe("verdict table requirements", () => {
     if ("verdict" in out) {
       expect(out.verdict.kind).toBe("not_in_notes");
       expect(out.verdict.noteQuote).toBeNull();
-      expect(out.verdict.transcriptQuote).not.toBeNull();
+      expect(out.verdict.transcriptQuote?.text).toBe("Oxygen is released as a by-product");
     }
   });
-});
 
-describe("degradation matrix (covered/partial/contradicts)", () => {
-  const both = {
-    transcriptQuote: "The chlorophyll in the leaves captures sunlight",
-    noteQuote: "Chlorophyll absorbs light energy",
-  };
+  it("drops a two-sided verdict when either required quote is missing or unverifiable", () => {
+    const cases: [Partial<RawVerdict>, string][] = [
+      [{ kind: "covered", transcriptQuote: "not in transcript", noteQuote: NOTED }, "transcript_quote_failed"],
+      [{ kind: "partial", transcriptQuote: SAID, noteQuote: "not in notes" }, "note_quote_failed"],
+      [{ kind: "contradicts", transcriptQuote: null, noteQuote: null }, "both_quotes_failed"],
+      [{ kind: "contradicts", transcriptQuote: "", noteQuote: "" }, "both_quotes_failed"],
+    ];
+    for (const [over, reason] of cases) {
+      const out = verifyVerdict(v(over), TRANSCRIPT, NOTES);
+      expect(out, JSON.stringify(over)).toEqual({ dropped: { concept: "location of photosynthesis", originalKind: over.kind, reason } });
+    }
+  });
 
-  it("bad transcript + good note -> degrades to missing", () => {
+  it("never turns a verdict into a different kind to save it", () => {
+    // A contradiction whose transcript line is missing must not become "missing":
+    // the student clearly did address the idea.
+    const out = verifyVerdict(v({ kind: "contradicts", transcriptQuote: "nowhere", noteQuote: NOTED }), TRANSCRIPT, NOTES);
+    expect("verdict" in out).toBe(false);
+  });
+
+  it("drops missing with an unverifiable note quote, and not_in_notes with an unverifiable transcript quote", () => {
+    expect(verifyVerdict(v({ kind: "missing", noteQuote: "no such line" }), TRANSCRIPT, NOTES)).toEqual({
+      dropped: { concept: "location of photosynthesis", originalKind: "missing", reason: "note_quote_failed" },
+    });
+    expect(verifyVerdict(v({ kind: "not_in_notes", transcriptQuote: "never spoken" }), TRANSCRIPT, NOTES)).toEqual({
+      dropped: { concept: "location of photosynthesis", originalKind: "not_in_notes", reason: "transcript_quote_failed" },
+    });
+  });
+
+  it("drops a verdict with no concept or explanation", () => {
+    expect(verifyVerdict(v({ kind: "missing", concept: "  ", noteQuote: NOTED }), TRANSCRIPT, NOTES)).toMatchObject({
+      dropped: { reason: "empty" },
+    });
+    expect(verifyVerdict(v({ kind: "missing", explanation: "", noteQuote: NOTED }), TRANSCRIPT, NOTES)).toMatchObject({
+      dropped: { reason: "empty" },
+    });
+  });
+
+  it("carries the located line and scope into the verified quotes", () => {
     const out = verifyVerdict(
-      v({ ...both, transcriptQuote: "kreb cycle produces glucose" }),
+      v({ kind: "covered", transcriptQuote: SAID, noteQuote: NOTED, transcriptUnit: 4, transcriptScope: "phrase", noteUnit: 2, noteScope: "unit" }),
       TRANSCRIPT,
       NOTES,
     );
-    expect("verdict" in out && out.verdict.kind).toBe("missing");
-  });
-
-  it("good transcript + bad note -> degrades to not_in_notes", () => {
-    const out = verifyVerdict(
-      v({ ...both, noteQuote: "transpiration pulls water up the xylem" }),
-      TRANSCRIPT,
-      NOTES,
-    );
-    expect("verdict" in out && out.verdict.kind).toBe("not_in_notes");
-  });
-
-  it("both bad -> dropped", () => {
-    const out = verifyVerdict(
-      v({
-        transcriptQuote: "not in transcript at all",
-        noteQuote: "not in notes at all",
-      }),
-      TRANSCRIPT,
-      NOTES,
-    );
-    expect("dropped" in out && out.dropped.reason).toBe("both_quotes_failed");
-  });
-
-  it("absent required quotes behave like failed quotes", () => {
-    const out = verifyVerdict(v({ transcriptQuote: null, noteQuote: null }), TRANSCRIPT, NOTES);
-    expect("dropped" in out).toBe(true);
-  });
-
-  it("missing with unverifiable note quote -> dropped", () => {
-    const out = verifyVerdict(
-      v({ kind: "missing", noteQuote: "no such line in the notes" }),
-      TRANSCRIPT,
-      NOTES,
-    );
-    expect("dropped" in out && out.dropped.reason).toBe("note_quote_failed");
-  });
-
-  it("not_in_notes with unverifiable transcript quote -> dropped", () => {
-    const out = verifyVerdict(
-      v({
-        kind: "not_in_notes",
-        transcriptQuote: "words that were never spoken",
-      }),
-      TRANSCRIPT,
-      NOTES,
-    );
-    expect("dropped" in out && out.dropped.reason).toBe("transcript_quote_failed");
+    expect("verdict" in out && out.verdict.transcriptQuote).toMatchObject({ unit: 4, scope: "phrase" });
+    expect("verdict" in out && out.verdict.noteQuote).toMatchObject({ unit: 2, scope: "unit" });
   });
 });
 
 describe("batch behaviour", () => {
+  const good = (over: Partial<RawVerdict> = {}): RawVerdict =>
+    v({ kind: "covered", transcriptQuote: SAID, noteQuote: NOTED, transcriptUnit: 1, noteUnit: 1, ...over });
+
   it("dedupes repeated concepts, keeping the first", () => {
-    const first = v({
-      kind: "covered",
-      concept: "role of chlorophyll",
-      transcriptQuote: "The chlorophyll in the leaves captures sunlight",
-      noteQuote: "Chlorophyll absorbs light energy",
-    });
-    const dup = v({
-      kind: "covered",
-      concept: "Role of Chlorophyll", // same after normalization
-      transcriptQuote: "The chlorophyll in the leaves captures sunlight",
-      noteQuote: "Chlorophyll absorbs light energy",
-    });
-    const res = verifyVerdicts([first, dup], TRANSCRIPT, NOTES);
+    const res = verifyVerdicts([good({ concept: "role of chlorophyll" }), good({ concept: "Role of Chlorophyll" })], TRANSCRIPT, NOTES);
     expect(res.verdicts).toHaveLength(1);
-    expect(res.dropped).toHaveLength(1);
-    expect(res.dropped[0].reason).toBe("duplicate_concept");
+    expect(res.dropped).toEqual([{ concept: "Role of Chlorophyll", originalKind: "covered", reason: "duplicate_concept" }]);
   });
 
-  it("upholds the invariant: every surviving verdict has >= 1 verified citation", () => {
+  it("dedupes the same kind on the same two lines under a different name", () => {
+    const res = verifyVerdicts([good({ concept: "chlorophyll" }), good({ concept: "what chlorophyll does" })], TRANSCRIPT, NOTES);
+    expect(res.verdicts.map((x) => x.concept)).toEqual(["chlorophyll"]);
+    expect(res.dropped[0]?.reason).toBe("duplicate_anchor");
+  });
+
+  it("keeps different kinds on the same two lines, but drops the `covered` one", () => {
+    const res = verifyVerdicts(
+      [
+        good({ concept: "looks fine" }),
+        good({ kind: "contradicts", concept: "actually wrong" }),
+        good({ kind: "partial", concept: "half right" }),
+      ],
+      TRANSCRIPT,
+      NOTES,
+    );
+    expect(res.verdicts.map((x) => x.concept).sort()).toEqual(["actually wrong", "half right"]);
+    expect(res.dropped).toEqual([{ concept: "looks fine", originalKind: "covered", reason: "superseded_by_flag" }]);
+  });
+
+  it("leaves `covered` alone when the flag is on other lines", () => {
+    const res = verifyVerdicts(
+      [good({ concept: "a" }), good({ kind: "contradicts", concept: "b", noteUnit: 5 })],
+      TRANSCRIPT,
+      NOTES,
+    );
+    expect(res.verdicts).toHaveLength(2);
+  });
+
+  it("upholds the invariant: every surviving verdict has every citation its kind requires", () => {
     const raws: RawVerdict[] = [
-      v({ kind: "missing", noteQuote: "Inputs: CO2 + H2O; outputs: glucose + O2" }),
-      v({ kind: "contradicts", transcriptQuote: "mitochondria", noteQuote: "chloroplasts" }),
-      v({ kind: "covered", transcriptQuote: "garbage quote", noteQuote: "garbage note" }),
-      v({ kind: "not_in_notes", transcriptQuote: "Oxygen is released as a by-product" }),
-      v({ kind: "partial", transcriptQuote: "  ", noteQuote: "Calvin cycle occurs in the stroma" }),
+      v({ kind: "missing", concept: "inputs", noteQuote: "Inputs: CO2 + H2O; outputs: glucose + O2", noteUnit: 3 }),
+      v({ kind: "contradicts", concept: "location", transcriptQuote: "mitochondria", noteQuote: "chloroplasts", transcriptUnit: 1, noteUnit: 1 }),
+      v({ kind: "covered", concept: "fake", transcriptQuote: "garbage quote", noteQuote: "garbage note" }),
+      v({ kind: "not_in_notes", concept: "by-product", transcriptQuote: "Oxygen is released as a by-product", transcriptUnit: 1 }),
+      v({ kind: "partial", concept: "blank", transcriptQuote: "  ", noteQuote: "Calvin cycle occurs in the stroma" }),
     ];
     const res = verifyVerdicts(raws, TRANSCRIPT, NOTES);
+    expect(res.verdicts.map((x) => x.kind)).toEqual(["missing", "contradicts", "not_in_notes"]);
+    expect(res.dropped.map((d) => d.reason)).toEqual(["both_quotes_failed", "transcript_quote_failed"]);
     for (const verdict of res.verdicts) {
-      const cited = verdict.transcriptQuote ?? verdict.noteQuote;
-      expect(cited).not.toBeNull();
+      const needsTranscript = verdict.kind !== "missing";
+      const needsNote = verdict.kind !== "not_in_notes";
+      expect(verdict.transcriptQuote !== null).toBe(needsTranscript);
+      expect(verdict.noteQuote !== null).toBe(needsNote);
     }
-    // the all-garbage covered verdict must have been dropped or degraded, never kept as-is
-    const kept = res.verdicts.find((x) => x.concept === "location of photosynthesis");
-    expect(kept === undefined || kept.degradedFrom !== null || res.dropped.length > 0).toBe(true);
   });
 });

@@ -10,15 +10,12 @@ import { z } from "zod";
  * missing            | forbidden        | required   | notes cover it; you never addressed it
  * not_in_notes       | required         | forbidden  | you said something the notes don't cover
  *
- * Degradation (a required quote that is absent or fails verification):
- *   covered/partial/contradicts:
- *     - transcript fails AND note fails   -> verdict dropped
- *     - transcript fails, note valid      -> degrades to `missing`
- *     - transcript valid, note fails      -> degrades to `not_in_notes`
- *   missing:    note fails                -> dropped
- *   not_in_notes: transcript fails        -> dropped
+ * A verdict keeps the kind it was given or it is dropped. A required citation
+ * that cannot be tied to a real line drops the verdict (after one repair
+ * attempt); it is never turned into a different kind, because each kind is a
+ * claim about how two specific lines relate, and a weaker claim may be false.
  *
- * Invariant: every surviving verdict carries at least one verified citation.
+ * Invariant: every surviving verdict carries every citation its kind requires.
  */
 
 export const VERDICT_KINDS = [
@@ -31,37 +28,55 @@ export const VERDICT_KINDS = [
 
 export type VerdictKind = (typeof VERDICT_KINDS)[number];
 
+/** How tightly a quote had to be matched to find it in the source. */
 export type MatchTier = "exact" | "normalized" | "ci_normalized";
+
+/** `phrase`: a few verified words. `unit`: the whole numbered line was taken. */
+export type QuoteScope = "phrase" | "unit";
 
 export interface RawVerdict {
   kind: VerdictKind;
   concept: string;
   transcriptQuote?: string | null;
   noteQuote?: string | null;
+  /** Where the quotes were located, when known. */
+  transcriptUnit?: number | null;
+  noteUnit?: number | null;
+  transcriptScope?: QuoteScope;
+  noteScope?: QuoteScope;
   explanation: string;
   drillPrompt?: string | null;
 }
 
 export interface VerifiedQuote {
+  /** The verified text: either the phrase or the whole line. */
   text: string;
   tier: MatchTier;
+  /** Index of the line the quote was found on, if located. */
+  unit: number | null;
+  scope: QuoteScope;
+  /** The full line, for showing the quote in context. */
+  context: string | null;
 }
 
 export interface VerifiedVerdict {
   kind: VerdictKind;
   concept: string;
+  /** Null only for `missing`, which has no transcript side. */
   transcriptQuote: VerifiedQuote | null;
+  /** Null only for `not_in_notes`, which has no notes side. */
   noteQuote: VerifiedQuote | null;
   explanation: string;
   drillPrompt: string | null;
-  degradedFrom: VerdictKind | null;
 }
 
 export type DropReason =
   | "both_quotes_failed"
   | "transcript_quote_failed"
   | "note_quote_failed"
+  | "superseded_by_flag"
   | "duplicate_concept"
+  | "duplicate_anchor"
   | "empty";
 
 export interface DroppedVerdict {
@@ -75,19 +90,18 @@ export interface VerificationResult {
   dropped: DroppedVerdict[];
 }
 
-/** Zod schema for the model's raw JSON output (before verification). */
+/** Zod schema for one verdict after its citations have been resolved. */
 export const rawVerdictSchema = z.object({
   kind: z.enum(VERDICT_KINDS),
   concept: z.string().min(1).max(120),
   transcriptQuote: z.string().nullable().optional(),
   noteQuote: z.string().nullable().optional(),
+  transcriptUnit: z.number().int().nullable().optional(),
+  noteUnit: z.number().int().nullable().optional(),
+  transcriptScope: z.enum(["phrase", "unit"]).optional(),
+  noteScope: z.enum(["phrase", "unit"]).optional(),
   explanation: z.string().min(1).max(600),
   drillPrompt: z.string().nullable().optional(),
-});
-
-export const rawAnalysisSchema = z.object({
-  verdicts: z.array(rawVerdictSchema).min(1).max(24),
-  summary: z.string().max(500).optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -95,32 +109,46 @@ export const rawAnalysisSchema = z.object({
 // ---------------------------------------------------------------------------
 
 const collapseWs = (s: string): string => s.replace(/\s+/g, " ").trim();
+const foldCase = (s: string): string =>
+  s.toLowerCase().replace(/[\u201c\u201d\u201e]/g, '"').replace(/[\u2018\u2019]/g, "'");
 
 /**
- * Verify `quote` appears in `source`. Tiers, strictest first:
+ * How `quote` can be found in `source`, strictest tier first, or null when it
+ * cannot be located at all:
  *   exact         — byte-for-byte substring
- *   normalized    — substring after collapsing whitespace runs
- *   ci_normalized — substring after additionally lowercasing (and folding quotes)
- * Returns null when the quote cannot be located in the source at all.
- * The tier is surfaced in the UI; a lower tier is honesty, not failure.
+ *   normalized    — substring once runs of whitespace are collapsed
+ *   ci_normalized — substring once case and curly quotes are also folded
+ */
+export function matchTier(quote: string, source: string): MatchTier | null {
+  if (!quote) return null;
+  if (source.includes(quote)) return "exact";
+  const nq = collapseWs(quote);
+  if (!nq) return null;
+  if (collapseWs(source).includes(nq)) return "normalized";
+  return foldCase(collapseWs(source)).includes(foldCase(nq)) ? "ci_normalized" : null;
+}
+
+/**
+ * Verify `quote` appears in `source`. Returns null when it cannot be located.
+ * `loc` carries where the quote was resolved (line number, scope, context).
  */
 export function verifyQuote(
   quote: string | null | undefined,
   source: string,
+  loc: { unit?: number | null; scope?: QuoteScope; context?: string | null } = {},
 ): VerifiedQuote | null {
   if (!quote || quote.trim().length === 0) return null;
-  const q = quote.trim();
-  if (source.includes(q)) return { text: q, tier: "exact" };
-
-  const nq = collapseWs(q);
-  const ns = collapseWs(source);
-  if (ns.includes(nq)) return { text: nq, tier: "normalized" };
-
-  const fold = (s: string): string =>
-    s.toLowerCase().replace(/[“”„]/g, '"').replace(/[‘’]/g, "'");
-  if (fold(ns).includes(fold(nq))) return { text: nq, tier: "ci_normalized" };
-
-  return null;
+  const text = quote.trim();
+  const tier = matchTier(text, source);
+  if (tier === null) return null;
+  const unit = loc.unit ?? null;
+  return {
+    text,
+    tier,
+    unit,
+    scope: loc.scope ?? "phrase",
+    context: loc.context ?? null,
+  };
 }
 
 /** Which quotes each verdict kind requires. Forbidden ones are stripped. */
@@ -132,12 +160,11 @@ const REQUIRED: Record<VerdictKind, { transcript: boolean; note: boolean }> = {
   not_in_notes: { transcript: true, note: false },
 };
 
-const cap = (s: string, n: number): string =>
-  s.length <= n ? s : s.slice(0, n - 1).trimEnd() + "…";
+const cap = (s: string, n: number): string => (s.length <= n ? s : s.slice(0, n - 1).trimEnd() + "\u2026");
 
 /**
  * Verify one raw verdict against transcript and notes. Returns either a
- * verified verdict (possibly degraded) or a drop record.
+ * verdict with every citation its kind requires, or a drop record.
  */
 export function verifyVerdict(
   raw: RawVerdict,
@@ -148,17 +175,26 @@ export function verifyVerdict(
 
   // Quotes forbidden for this kind are stripped, never trusted.
   const tQuote = req.transcript
-    ? verifyQuote(raw.transcriptQuote, transcript)
+    ? verifyQuote(raw.transcriptQuote, transcript, {
+        unit: raw.transcriptUnit,
+        scope: raw.transcriptScope,
+      })
     : null;
-  const nQuote = req.note ? verifyQuote(raw.noteQuote, notes) : null;
+  const nQuote = req.note
+    ? verifyQuote(raw.noteQuote, notes, {
+        unit: raw.noteUnit,
+        scope: raw.noteScope,
+      })
+    : null;
 
+  const concept = cap(raw.concept.trim(), 120);
+  const explanation = cap(raw.explanation.trim(), 600);
   const base = {
-    concept: cap(raw.concept.trim(), 120),
-    explanation: cap(raw.explanation.trim(), 600),
+    explanation,
     drillPrompt: raw.drillPrompt?.trim() || null,
   };
 
-  if (base.concept.length === 0 || base.explanation.length === 0) {
+  if (concept.length === 0 || explanation.length === 0) {
     return {
       dropped: { concept: raw.concept || "(empty)", originalKind: raw.kind, reason: "empty" },
     };
@@ -166,49 +202,38 @@ export function verifyVerdict(
 
   if (req.transcript && req.note) {
     if (!tQuote && !nQuote) {
-      return {
-        dropped: { ...pick(raw), reason: "both_quotes_failed" },
-      };
+      return { dropped: { concept, originalKind: raw.kind, reason: "both_quotes_failed" } };
     }
     if (!tQuote) {
-      return {
-        verdict: { ...base, kind: "missing", transcriptQuote: null, noteQuote: nQuote, degradedFrom: raw.kind },
-      };
+      return { dropped: { concept, originalKind: raw.kind, reason: "transcript_quote_failed" } };
     }
     if (!nQuote) {
-      return {
-        verdict: { ...base, kind: "not_in_notes", transcriptQuote: tQuote, noteQuote: null, degradedFrom: raw.kind },
-      };
+      return { dropped: { concept, originalKind: raw.kind, reason: "note_quote_failed" } };
     }
-    return {
-      verdict: { ...base, kind: raw.kind, transcriptQuote: tQuote, noteQuote: nQuote, degradedFrom: null },
-    };
+  } else if (req.note) {
+    // missing: the note citation is the whole verdict
+    if (!nQuote) return { dropped: { concept, originalKind: raw.kind, reason: "note_quote_failed" } };
+  } else {
+    // not_in_notes: the transcript citation is the whole verdict
+    if (!tQuote) return { dropped: { concept, originalKind: raw.kind, reason: "transcript_quote_failed" } };
   }
 
-  if (req.note) {
-    // missing: note citation is the whole verdict
-    if (!nQuote) {
-      return { dropped: { ...pick(raw), reason: "note_quote_failed" } };
-    }
-    return {
-      verdict: { ...base, kind: "missing", transcriptQuote: null, noteQuote: nQuote, degradedFrom: null },
-    };
-  }
-
-  // not_in_notes: transcript citation is the whole verdict
-  if (!tQuote) {
-    return { dropped: { ...pick(raw), reason: "transcript_quote_failed" } };
-  }
   return {
-    verdict: { ...base, kind: "not_in_notes", transcriptQuote: tQuote, noteQuote: null, degradedFrom: null },
+    verdict: { kind: raw.kind, concept, transcriptQuote: tQuote, noteQuote: nQuote, ...base },
   };
-
-  function pick(r: RawVerdict): { concept: string; originalKind: VerdictKind } {
-    return { concept: base.concept, originalKind: r.kind };
-  }
 }
 
-/** Verify a batch; dedupes repeated concepts (first occurrence wins). */
+const anchorOf = (v: VerifiedVerdict): string => {
+  const t = v.transcriptQuote?.unit ?? "-";
+  const n = v.noteQuote?.unit ?? "-";
+  return `${v.kind}|${t}|${n}`;
+};
+
+/**
+ * Verify a batch. Repeated concepts and repeated (kind, line, line) anchors
+ * are dropped; a `covered` verdict is dropped when a flag already exists for
+ * the same pair of lines.
+ */
 export function verifyVerdicts(
   raws: RawVerdict[],
   transcript: string,
@@ -216,23 +241,58 @@ export function verifyVerdicts(
 ): VerificationResult {
   const verdicts: VerifiedVerdict[] = [];
   const dropped: DroppedVerdict[] = [];
-  const seen = new Set<string>();
-  const norm = (s: string) => collapseWs(s).toLowerCase();
+  const seenConcepts = new Set<string>();
+  const seenAnchors = new Set<string>();
+
+  const accept = (v: VerifiedVerdict) => {
+    seenConcepts.add(collapseWs(v.concept).toLowerCase());
+    if (v.transcriptQuote?.unit != null || v.noteQuote?.unit != null) {
+      seenAnchors.add(anchorOf(v));
+    }
+    verdicts.push(v);
+  };
 
   for (const raw of raws) {
-    const key = norm(raw.concept);
-    if (key.length > 0 && seen.has(key)) {
+    const key = collapseWs(raw.concept).toLowerCase();
+    if (key && seenConcepts.has(key)) {
       dropped.push({ concept: raw.concept, originalKind: raw.kind, reason: "duplicate_concept" });
       continue;
     }
     const out = verifyVerdict(raw, transcript, notes);
-    if ("dropped" in out) dropped.push(out.dropped);
-    else {
-      seen.add(key);
-      verdicts.push(out.verdict);
+    if ("dropped" in out) {
+      dropped.push(out.dropped);
+      continue;
+    }
+    const v = out.verdict;
+    const anchored = v.transcriptQuote?.unit != null || v.noteQuote?.unit != null;
+    if (anchored && seenAnchors.has(anchorOf(v))) {
+      dropped.push({ concept: v.concept, originalKind: raw.kind, reason: "duplicate_anchor" });
+      continue;
+    }
+    accept(v);
+  }
+
+  dropCoveredWhereFlagged(verdicts, dropped);
+  return { verdicts, dropped };
+}
+
+/** A `covered` on the same two lines as a `partial`/`contradicts` is a model inconsistency: keep the flag. */
+function dropCoveredWhereFlagged(verdicts: VerifiedVerdict[], dropped: DroppedVerdict[]): void {
+  const pair = (v: VerifiedVerdict) => `${v.transcriptQuote?.unit ?? "-"}|${v.noteQuote?.unit ?? "-"}`;
+  const flagged = new Set<string>();
+  for (const v of verdicts) {
+    if ((v.kind === "partial" || v.kind === "contradicts") && v.transcriptQuote?.unit != null && v.noteQuote?.unit != null) {
+      flagged.add(pair(v));
     }
   }
-  return { verdicts, dropped };
+  if (flagged.size === 0) return;
+  for (let i = verdicts.length - 1; i >= 0; i--) {
+    const v = verdicts[i]!;
+    if (v.kind === "covered" && flagged.has(pair(v))) {
+      verdicts.splice(i, 1);
+      dropped.push({ concept: v.concept, originalKind: "covered", reason: "superseded_by_flag" });
+    }
+  }
 }
 
 /** Gap flags are the verdicts a learner must act on. Used by the eval harness. */
