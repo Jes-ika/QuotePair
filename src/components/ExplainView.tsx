@@ -9,7 +9,7 @@ import { MAX_RECORDING_MS } from "@/lib/audio";
 import { checkExplanation } from "@/lib/check";
 import { loadConfig, type AppConfig } from "@/lib/client-config";
 import { getTopic, newId, saveSession, setSessionDisagreements } from "@/lib/db";
-import { describeFailure, type Service } from "@/lib/failure-copy";
+import { browserSpeechIsWayOut, describeFailure, type Service } from "@/lib/failure-copy";
 import { extractHotwords } from "@/lib/hotwords";
 import { LIMITS } from "@/lib/limits";
 import { MicRecorder, recordingToClips } from "@/lib/mic";
@@ -43,16 +43,15 @@ interface Failure {
 }
 
 /** Which way this browser can capture speech, if any. */
-function chooseVoice(config: AppConfig | null): Voice | null {
+function chooseVoice(config: AppConfig | null, preferBrowser = false): Voice | null {
   const canRecord =
     typeof MediaRecorder !== "undefined" &&
     typeof navigator !== "undefined" &&
     Boolean(navigator.mediaDevices?.getUserMedia);
-  if (config?.stt.available && canRecord) {
-    return { mode: "server", maxClipSeconds: config.stt.maxChunkSeconds };
-  }
-  if (browserSpeechSupported()) return { mode: "browser", maxClipSeconds: null };
-  return null;
+  const server: Voice | null =
+    config?.stt.available && canRecord ? { mode: "server", maxClipSeconds: config.stt.maxChunkSeconds } : null;
+  const browser: Voice | null = browserSpeechSupported() ? { mode: "browser", maxClipSeconds: null } : null;
+  return preferBrowser ? (browser ?? server) : (server ?? browser);
 }
 
 function describeMicError(error: unknown): string {
@@ -79,6 +78,10 @@ export function ExplainView({ topicId }: { topicId: string }) {
   const [disagreements, setDisagreements] = useState<string[]>([]);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
+  // Set once the student switches to this browser's own speech recognition
+  // after the server's refused. It stays set: another refusal would cost them
+  // another recording.
+  const [preferBrowser, setPreferBrowser] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   // Leaving the page abandons a check in flight.
@@ -175,7 +178,7 @@ export function ExplainView({ topicId }: { topicId: string }) {
   if (!topic) return <MissingTopic />;
 
   const config = configState.status === "ready" ? configState.data : null;
-  const voice = chooseVoice(config);
+  const voice = chooseVoice(config, preferBrowser);
 
   if (result) {
     return (
@@ -249,6 +252,9 @@ export function ExplainView({ topicId }: { topicId: string }) {
           tab={tab}
           onTab={setTab}
           onCaptured={handleCaptured}
+          onUseBrowserSpeech={
+            voice?.mode === "server" && browserSpeechSupported() ? () => setPreferBrowser(true) : undefined
+          }
         />
       )}
     </div>
@@ -283,6 +289,7 @@ function CaptureSection({
   tab,
   onTab,
   onCaptured,
+  onUseBrowserSpeech,
 }: {
   topic: { notes: string };
   voice: Voice | null;
@@ -291,6 +298,8 @@ function CaptureSection({
   tab: Tab;
   onTab: (tab: Tab) => void;
   onCaptured: (captured: Captured) => void;
+  /** Offered when the browser has its own speech recognizer to fall back on. */
+  onUseBrowserSpeech?: () => void;
 }) {
   const active: Tab = tab === "talk" && !voice ? "type" : tab;
 
@@ -321,7 +330,13 @@ function CaptureSection({
       </div>
 
       {active === "talk" && voice ? (
-        <TalkCapture voice={voice} notes={topic.notes} onCaptured={onCaptured} onTyping={() => onTab("type")} />
+        <TalkCapture
+          voice={voice}
+          notes={topic.notes}
+          onCaptured={onCaptured}
+          onTyping={() => onTab("type")}
+          onUseBrowserSpeech={onUseBrowserSpeech}
+        />
       ) : (
         <TypeCapture onCaptured={onCaptured} />
       )}
@@ -407,16 +422,18 @@ function TypeCapture({ onCaptured }: { onCaptured: (captured: Captured) => void 
 
 type TalkPhase = "idle" | "starting" | "recording" | "processing";
 
-function TalkCapture({
+export function TalkCapture({
   voice,
   notes,
   onCaptured,
   onTyping,
+  onUseBrowserSpeech,
 }: {
   voice: Voice;
   notes: string;
   onCaptured: (captured: Captured) => void;
   onTyping: () => void;
+  onUseBrowserSpeech?: () => void;
 }) {
   const [phase, setPhase] = useState<TalkPhase>("idle");
   const [startedAt, setStartedAt] = useState(0);
@@ -620,11 +637,25 @@ function TalkCapture({
         <div className="mt-6">
           <Callout tone="bad" title={copy.title}>
             <p>{copy.body}</p>
+            <p className="mt-2 text-xs text-ink-faint">Server code: {failure.error.code}</p>
           </Callout>
           <div className="mt-4 flex flex-wrap justify-center gap-3">
-            <Button variant="secondary" onClick={() => void start()}>
-              Try again
-            </Button>
+            {copy.retry ? (
+              <Button variant="secondary" onClick={() => void start()}>
+                Try again
+              </Button>
+            ) : null}
+            {onUseBrowserSpeech && browserSpeechIsWayOut(failure.error) ? (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setFailure(null);
+                  onUseBrowserSpeech();
+                }}
+              >
+                Use this browser&apos;s speech recognition
+              </Button>
+            ) : null}
             <Button variant="secondary" onClick={onTyping}>
               Type it instead
             </Button>

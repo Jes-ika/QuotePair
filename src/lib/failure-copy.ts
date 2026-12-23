@@ -17,6 +17,10 @@ export interface FailureCopy {
 export type Service = "grader" | "speech";
 
 export function describeFailure(error: ApiRequestError, service: Service): FailureCopy {
+  // Raised in the browser with no request behind it, so ahead of the status checks.
+  if (error.code === "microphone") {
+    return { title: "The microphone didn't open", body: error.message, retry: true };
+  }
   if (error.status === 0) {
     return { title: "Couldn't reach the server", body: `${error.message} Check your connection and try again.`, retry: true };
   }
@@ -55,9 +59,20 @@ export function describeFailure(error: ApiRequestError, service: Service): Failu
         body: "Whoever runs this deployment needs to fix its model key.",
         retry: false,
       };
+    case "stt_not_paid":
+      return { title: "Speech recognition isn't available", body: error.message, retry: false };
     case "too_large":
       return { title: "Too large", body: error.message, retry: false };
     default:
       return { title: "Something went wrong", body: error.message, retry: true };
   }
+}
+
+/**
+ * True when sending the recording to the server again cannot help, so the
+ * browser's own speech recognition is the way to keep talking. A blocked
+ * microphone stops that recognizer too, so it does not count.
+ */
+export function browserSpeechIsWayOut(error: ApiRequestError): boolean {
+  return error.code !== "microphone" && !describeFailure(error, "speech").retry;
 }

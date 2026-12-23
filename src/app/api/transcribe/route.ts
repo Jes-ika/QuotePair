@@ -75,6 +75,14 @@ function failure(error: unknown, headers: Record<string, string>): NextResponse 
   if (error instanceof SttError) {
     console.error(`[transcribe] speech ${error.kind}: ${error.message}`);
     if (error.kind === "timeout") return jsonError(504, "stt_timeout", "Transcription took too long. Try again.", headers);
+    if (error.kind === "not_paid") {
+      return jsonError(
+        503,
+        "stt_not_paid",
+        "This deployment's key has no speech credit, so recordings can't be sent for transcription.",
+        headers,
+      );
+    }
     if (error.kind === "too_large" || error.status === 413) return jsonError(413, "too_large", "That audio clip is too large.", headers);
     if (error.status === 401 || error.status === 403) {
       return jsonError(503, "stt_key_rejected", "The speech key was rejected. Whoever runs this deployment needs to fix it.", headers);

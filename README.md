@@ -55,6 +55,12 @@ the next line of a canned transcript. Point the app at it with
 Without any speech key the app uses the browser's own speech recognition
 (Chrome, Edge, Safari), and typing always works.
 
+GLM-ASR is not covered by the z.ai Coding Plan (that key gets "1113
+Insufficient balance or no resource package"), so on a Coding Plan key set
+`QP_STT_PROVIDER=browser`, which uses that same browser recognizer. If a
+server speech service refuses for good, the app offers the browser's
+recognizer on the spot instead of a retry.
+
 ## What stays where
 
 Topics, recordings and reports live in the browser (IndexedDB). No accounts.

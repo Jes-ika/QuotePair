@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError, postForm, postJson } from "./api";
 import { PASSCODE_REJECTED_EVENT, setPasscode } from "./client-config";
-import { describeFailure, type Service } from "./failure-copy";
+import { browserSpeechIsWayOut, describeFailure, type Service } from "./failure-copy";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -157,11 +157,16 @@ describe("describeFailure", () => {
     ["speech timeout", new ApiRequestError("x", "stt_timeout", 504), "speech", "Transcription took too long", true],
     ["busy", new ApiRequestError("x", "grader_busy", 503), "grader", "The service is busy", true],
     ["key rejected", new ApiRequestError("x", "stt_key_rejected", 503), "speech", "The key was rejected", false],
+    ["speech not paid", new ApiRequestError("x", "stt_not_paid", 503), "speech", "Speech recognition isn't available", false],
+    ["microphone", new ApiRequestError("Microphone access was blocked.", "microphone", 0), "speech", "The microphone didn't open", true],
+    ["offline", new ApiRequestError("The browser is offline.", "offline", 0), "grader", "Couldn't reach the server", true],
     ["too large", new ApiRequestError("That audio clip is too large.", "too_large", 413), "speech", "Too large", false],
     ["unknown", new ApiRequestError("Something odd.", "who_knows", 500), "grader", "Something went wrong", true],
   ];
 
-  it.each(cases)("a %s failure is titled %s (retry allowed: %s)", (_name, error, service, title, retry) => {
+  it.each(
+    cases.map(([name, error, service, title, retry]) => ({ name, error, service, title, retry })),
+  )("a $name failure is titled \"$title\" (retry allowed: $retry)", ({ error, service, title, retry }) => {
     expect(describeFailure(error, service)).toMatchObject({ title, retry });
   });
 
@@ -176,5 +181,21 @@ describe("describeFailure", () => {
       "grader",
     );
     expect(copy.body).toContain("no report for this attempt");
+  });
+});
+
+describe("browserSpeechIsWayOut", () => {
+  it("is offered when sending the recording to the server again cannot help", () => {
+    expect(browserSpeechIsWayOut(new ApiRequestError("x", "stt_not_paid", 503))).toBe(true);
+    expect(browserSpeechIsWayOut(new ApiRequestError("x", "stt_key_rejected", 503))).toBe(true);
+    expect(browserSpeechIsWayOut(new ApiRequestError("x", "rate_limited", 429))).toBe(true);
+    expect(browserSpeechIsWayOut(new ApiRequestError("x", "too_large", 413))).toBe(true);
+  });
+
+  it("is not offered while a retry may work, nor when the microphone itself is the problem", () => {
+    expect(browserSpeechIsWayOut(new ApiRequestError("x", "stt_busy", 503))).toBe(false);
+    expect(browserSpeechIsWayOut(new ApiRequestError("x", "stt_timeout", 504))).toBe(false);
+    expect(browserSpeechIsWayOut(new ApiRequestError("offline", "network", 0))).toBe(false);
+    expect(browserSpeechIsWayOut(new ApiRequestError("Microphone access was blocked.", "microphone", 0))).toBe(false);
   });
 });

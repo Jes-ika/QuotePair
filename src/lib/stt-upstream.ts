@@ -20,7 +20,7 @@ export interface TranscribeRequest {
   hotwords?: string[];
 }
 
-export type SttFailure = "http" | "timeout" | "network" | "empty" | "too_large";
+export type SttFailure = "http" | "timeout" | "network" | "empty" | "too_large" | "not_paid";
 
 export class SttError extends Error {
   constructor(
@@ -34,10 +34,27 @@ export class SttError extends Error {
   }
 }
 
+type ProviderBody = { code?: unknown; message?: unknown; error?: { code?: unknown; message?: unknown } } | null;
+
 const providerMessage = (json: unknown): string => {
-  const message = (json as { message?: unknown; error?: { message?: unknown } } | null)?.message;
+  const body = json as ProviderBody;
+  const message = body?.error?.message ?? body?.message;
   return typeof message === "string" ? message.trim().slice(0, 300) : "";
 };
+
+const providerCode = (json: unknown): string => {
+  const body = json as ProviderBody;
+  const code = body?.error?.code ?? body?.code;
+  return typeof code === "string" || typeof code === "number" ? String(code) : "";
+};
+
+/**
+ * z.ai answers 429 both for "slow down" and for "this key has no speech
+ * credit" (code 1113). Only the first is worth retrying, so the two are told
+ * apart here.
+ */
+const refusesForCredit = (status: number, json: unknown): boolean =>
+  status === 429 && (providerCode(json) === "1113" || /insufficient balance|no resource package/i.test(providerMessage(json)));
 
 function buildForm(cfg: SttUpstreamConfig, req: TranscribeRequest, withHotwords: boolean): FormData {
   const form = new FormData();
@@ -46,7 +63,8 @@ function buildForm(cfg: SttUpstreamConfig, req: TranscribeRequest, withHotwords:
   if (req.previousText) form.append("prompt", req.previousText.slice(0, 4000));
   // The multipart encoding of an array field is not documented by every
   // provider, so hotwords are sent as repeated fields and retried without on
-  // refusal. NOT yet exercised against the live API.
+  // refusal. This retry path is covered by tests but has not been exercised
+  // against the live GLM-ASR API (speech credit is not part of the Coding Plan).
   if (withHotwords) for (const word of req.hotwords ?? []) form.append("hotwords", word);
   return form;
 }
@@ -64,7 +82,11 @@ export async function transcribeUpstream(
   }
 
   if (!upstream.ok) {
-    const kind = upstream.status === 413 ? "too_large" : "http";
+    const kind: SttFailure = refusesForCredit(upstream.status, upstream.json)
+      ? "not_paid"
+      : upstream.status === 413
+        ? "too_large"
+        : "http";
     const detail = providerMessage(upstream.json);
     throw new SttError(
       `The speech service returned HTTP ${upstream.status}${detail ? `: ${detail}` : ""}`,

@@ -92,6 +92,31 @@ describe("transcribeUpstream", () => {
     ).rejects.toMatchObject({ kind: "too_large", status: 413 });
   });
 
+  it("tells a key without speech credit apart from a service that is only busy", async () => {
+    // The body z.ai sends for GLM-ASR on a Coding Plan key.
+    const noCredit = {
+      error: { code: "1113", message: "Insufficient balance or no resource package. Please recharge." },
+    };
+    await expect(
+      transcribeUpstream(cfg, { audio: AUDIO, filename: "c.wav" }, stubFetch(json(429, noCredit)).fetch),
+    ).rejects.toMatchObject({ kind: "not_paid", status: 429, message: expect.stringContaining("Insufficient balance") });
+
+    // A real rate limit is the same status, and is worth retrying.
+    await expect(
+      transcribeUpstream(cfg, { audio: AUDIO, filename: "c.wav" }, stubFetch(json(429, { error: { code: "1302", message: "slow down" } })).fetch),
+    ).rejects.toMatchObject({ kind: "http", status: 429 });
+
+    // The wording alone counts when the provider sends no code.
+    await expect(
+      transcribeUpstream(cfg, { audio: AUDIO, filename: "c.wav" }, stubFetch(json(429, { message: "No resource package" })).fetch),
+    ).rejects.toMatchObject({ kind: "not_paid" });
+
+    // On any other status it is an ordinary refusal.
+    await expect(
+      transcribeUpstream(cfg, { audio: AUDIO, filename: "c.wav" }, stubFetch(json(403, noCredit)).fetch),
+    ).rejects.toMatchObject({ kind: "http", status: 403 });
+  });
+
   it("does not retry a 400 that is not about hotwords", async () => {
     const { fetch, sent } = stubFetch(json(400, { message: "audio duration exceeds 30 seconds" }));
     await expect(transcribeUpstream(cfg, { audio: AUDIO, filename: "c.wav", hotwords: ["x"] }, fetch)).rejects.toMatchObject({ status: 400 });
