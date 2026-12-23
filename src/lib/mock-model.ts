@@ -4,7 +4,7 @@ import type { VerdictKind } from "./verdicts";
 /**
  * A stand-in grader for development, tests and the keyless demo. It is NOT the
  * product: it only recognises the sample photosynthesis explanation, by
- * keyword. Set LLM_MODEL=mock to use it.
+ * keyword. Set QP_LLM_MODEL=mock to use it.
  */
 
 interface Rule {

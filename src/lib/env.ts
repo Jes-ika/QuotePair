@@ -18,7 +18,7 @@ export interface WindowLimit {
 export interface Settings {
   /** The real grader, when a key is configured. */
   llm: HttpModelConfig | null;
-  /** True when LLM_MODEL=mock: the keyword stand-in used for demos and tests. */
+  /** True when QP_LLM_MODEL=mock: the keyword stand-in used for demos and tests. */
   mockModel: boolean;
   /** Server speech-to-text, when a key is configured. Null means the browser's own recognizer is used. */
   stt: (SttUpstreamConfig & { maxChunkSeconds: number | null }) | null;
@@ -38,30 +38,30 @@ const effort = (value: string | undefined): HttpModelConfig["reasoningEffort"] =
 };
 
 export function readSettings(env: Env): Settings {
-  const windowMs = intEnv(env.RATE_LIMIT_WINDOW_MIN, 10) * 60_000;
+  const windowMs = intEnv(env.QP_RATE_LIMIT_WINDOW_MIN, 10) * 60_000;
 
-  const llmKey = env.LLM_API_KEY?.trim();
-  const model = env.LLM_MODEL?.trim() || "glm-5.3-flash";
+  const llmKey = env.QP_LLM_API_KEY?.trim();
+  const model = env.QP_LLM_MODEL?.trim() || "glm-5.3-flash";
   const llm: HttpModelConfig | null = llmKey
     ? {
-        baseUrl: trimTrailingSlashes(env.LLM_BASE_URL || "https://api.z.ai/api/paas/v4"),
+        baseUrl: trimTrailingSlashes(env.QP_LLM_BASE_URL || "https://api.z.ai/api/paas/v4"),
         apiKey: llmKey,
         model,
-        reasoningEffort: effort(env.LLM_REASONING_EFFORT),
-        timeoutMs: intEnv(env.LLM_TIMEOUT_SECONDS, 60) * 1000,
+        reasoningEffort: effort(env.QP_LLM_REASONING_EFFORT),
+        timeoutMs: intEnv(env.QP_LLM_TIMEOUT_SECONDS, 60) * 1000,
       }
     : null;
 
   // The GLM key is account-wide, so by default the same key is tried for speech.
-  const sttKey = env.STT_API_KEY?.trim() || llmKey;
-  const sttProvider = (env.STT_PROVIDER || "glm").trim().toLowerCase();
+  const sttKey = env.QP_STT_API_KEY?.trim() || llmKey;
+  const sttProvider = (env.QP_STT_PROVIDER || "glm").trim().toLowerCase();
   const stt =
     sttKey && sttProvider !== "browser"
       ? {
-          baseUrl: trimTrailingSlashes(env.STT_BASE_URL || "https://api.z.ai/api/paas/v4"),
+          baseUrl: trimTrailingSlashes(env.QP_STT_BASE_URL || "https://api.z.ai/api/paas/v4"),
           apiKey: sttKey,
-          model: env.STT_MODEL?.trim() || (sttProvider === "glm" ? "glm-asr-2512" : "whisper-large-v3"),
-          timeoutMs: intEnv(env.STT_TIMEOUT_SECONDS, 45) * 1000,
+          model: env.QP_STT_MODEL?.trim() || (sttProvider === "glm" ? "glm-asr-2512" : "whisper-large-v3"),
+          timeoutMs: intEnv(env.QP_STT_TIMEOUT_SECONDS, 45) * 1000,
           maxChunkSeconds: sttProvider === "glm" ? GLM_ASR_MAX_CHUNK_SECONDS : null,
         }
       : null;
@@ -71,9 +71,9 @@ export function readSettings(env: Env): Settings {
     mockModel: model.toLowerCase() === "mock",
     stt,
     limits: {
-      analyze: { limit: intEnv(env.RATE_LIMIT_ANALYZE, 12), windowMs },
-      transcribe: { limit: intEnv(env.RATE_LIMIT_TRANSCRIBE, 40), windowMs },
+      analyze: { limit: intEnv(env.QP_RATE_LIMIT_ANALYZE, 12), windowMs },
+      transcribe: { limit: intEnv(env.QP_RATE_LIMIT_TRANSCRIBE, 40), windowMs },
     },
-    passcode: env.DEMO_PASSCODE?.trim() || null,
+    passcode: env.QP_DEMO_PASSCODE?.trim() || null,
   };
 }
