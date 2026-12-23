@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { analyzeExplanation, AnalysisError, LIMITS } from "@/lib/analyze";
+import { analyzeExplanation, AnalysisError } from "@/lib/analyze";
 import { readSettings } from "@/lib/env";
+import { LIMITS } from "@/lib/limits";
 import { HttpChatModel, ModelError } from "@/lib/llm";
 import { MockChatModel } from "@/lib/mock-model";
 import { guard, jsonError } from "../_lib/guards";
@@ -19,7 +20,7 @@ export const maxDuration = 60;
 const MAX_BODY_BYTES = 300_000; // ~120k characters at worst, twice the transcript cap
 
 const requestSchema = z.object({
-  topicTitle: z.string().trim().max(200).optional(),
+  topicTitle: z.string().trim().max(LIMITS.titleMax).optional(),
   transcript: z.string().min(LIMITS.transcriptMin).max(LIMITS.transcriptMax),
   notes: z.string().min(LIMITS.notesMin).max(LIMITS.notesMax),
 });

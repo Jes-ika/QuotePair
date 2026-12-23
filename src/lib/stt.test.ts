@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { transcribeClips, TranscriptionError } from "./stt";
+import { ApiRequestError } from "./api";
+import { transcribeClips } from "./stt";
 
 const clip = (name: string) => new Blob([name], { type: "audio/wav" });
 
@@ -62,7 +63,7 @@ describe("transcribeClips", () => {
 
   it("sends the clips one at a time: nothing is sent before the previous clip is answered", async () => {
     let finishFirst: (response: Response) => void = () => undefined;
-    const fetchMock = vi.fn((_input: unknown, _init?: RequestInit) => {
+    const fetchMock = vi.fn(() => {
       if (fetchMock.mock.calls.length === 1) {
         return new Promise<Response>((resolve) => {
           finishFirst = resolve;
@@ -86,7 +87,7 @@ describe("transcribeClips", () => {
   it("stops at the first failure and passes on the server's explanation", async () => {
     const { fetchMock } = stubApi(json(200, { text: "fine" }), json(502, { error: { code: "stt_failed", message: "The recording could not be transcribed." } }), json(200, { text: "never sent" }));
     const call = transcribeClips([clip("a"), clip("b"), clip("c")]);
-    await expect(call).rejects.toMatchObject({ name: "TranscriptionError", code: "stt_failed", status: 502 });
+    await expect(call).rejects.toMatchObject({ name: "ApiRequestError", code: "stt_failed", status: 502 });
     await expect(call).rejects.toThrow("The recording could not be transcribed.");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -117,10 +118,10 @@ describe("transcribeClips", () => {
   });
 });
 
-describe("TranscriptionError", () => {
+describe("ApiRequestError", () => {
   it("is an Error carrying the server's code and status", () => {
-    const error = new TranscriptionError("boom", "stt_failed", 502);
+    const error = new ApiRequestError("boom", "stt_failed", 502);
     expect(error).toBeInstanceOf(Error);
-    expect(error).toMatchObject({ name: "TranscriptionError", message: "boom", code: "stt_failed", status: 502 });
+    expect(error).toMatchObject({ name: "ApiRequestError", message: "boom", code: "stt_failed", status: 502 });
   });
 });

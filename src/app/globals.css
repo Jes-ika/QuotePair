@@ -1,26 +1,111 @@
 @import "tailwindcss";
 
+/*
+ * QuotePair's palette. "Said" (burnt orange) is always the student's own
+ * words; "note" (ink blue) is always their notes. The two appear side by side
+ * on every verdict card, so the colours never swap meanings.
+ */
+@theme {
+  --color-paper: #faf8f4;
+  --color-card: #ffffff;
+  --color-ink: #1c1b19;
+  --color-ink-soft: #5f5a52;
+  --color-ink-faint: #8f8a81;
+  --color-line: #e6e1d8;
+
+  --color-said: #b4530a;
+  --color-said-soft: #fdf1e3;
+  --color-said-line: #f0cfa8;
+
+  --color-note: #1d5fa8;
+  --color-note-soft: #e9f1fb;
+  --color-note-line: #b9d2f0;
+
+  --color-ok: #1f7a4d;
+  --color-ok-soft: #e6f4ec;
+  --color-warn: #9a5f05;
+  --color-warn-soft: #fdf6e3;
+  --color-bad: #b3261e;
+  --color-bad-soft: #fdecea;
+  --color-gap: #5b4bab;
+  --color-gap-soft: #eeebfa;
+  --color-maybe: #5f6368;
+  --color-maybe-soft: #f1f2f4;
+
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif;
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  line-height: 1.55;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+textarea {
+  line-height: 1.6;
+}
+
+::selection {
+  background: #f3d9b1;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-note);
+  outline-offset: 2px;
+}
+
+/* Numbers that should not jitter as they count up (timers, counts). */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes qp-pulse {
+  0%,
+  100% {
+    opacity: 0.3;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.04);
+  }
+}
+
+.recording-dot {
+  animation: qp-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes qp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spinner {
+  animation: qp-spin 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recording-dot,
+  .spinner {
+    animation: none;
+  }
 }

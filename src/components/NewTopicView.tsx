@@ -1,0 +1,146 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useRef, useState } from "react";
+import { newId, saveTopic } from "@/lib/db";
+import { LIMITS } from "@/lib/limits";
+import { countWords } from "@/lib/segment";
+import type { Topic } from "@/lib/types";
+import { errorMessage } from "@/lib/use-loaded";
+import { Button, ButtonLink, Callout, PageTitle } from "./ui";
+
+const ACCEPTED = ".txt,.md,.markdown,text/plain,text/markdown";
+const MAX_FILE_BYTES = 400_000;
+
+export function NewTopicView() {
+  const router = useRouter();
+  const [title, setTitle] = useState("");
+  const [notes, setNotes] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const words = countWords(notes);
+  const ready = title.trim().length > 0 && notes.trim().length >= LIMITS.notesMin;
+
+  async function save(): Promise<void> {
+    if (!ready || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const now = Date.now();
+      const topic: Topic = {
+        id: newId(),
+        title: title.trim(),
+        notes: notes.trim(),
+        createdAt: now,
+        updatedAt: now,
+      };
+      await saveTopic(topic);
+      router.push(`/t/${topic.id}`);
+    } catch (error) {
+      setError(errorMessage(error));
+      setSaving(false);
+    }
+  }
+
+  async function readFile(file: File | undefined): Promise<void> {
+    if (!file) return;
+    setError(null);
+    try {
+      if (file.size > MAX_FILE_BYTES) {
+        throw new Error("That file is too large. Notes can be at most 60,000 characters.");
+      }
+      const text = (await file.text()).slice(0, LIMITS.notesMax);
+      setNotes(text);
+      if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, ""));
+    } catch (error) {
+      setError(errorMessage(error));
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <PageTitle eyebrow="New topic" title="Add the notes you actually study from">
+        <p className="text-sm leading-relaxed text-ink-soft">
+          Your explanation is checked against these notes and nothing else, so paste the version you will be examined
+          on. Plain text or a .txt / .md file.
+        </p>
+      </PageTitle>
+
+      {error ? (
+        <Callout tone="bad" title="That didn't work" className="mb-4">
+          <p>{error}</p>
+        </Callout>
+      ) : null}
+
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <label htmlFor="qp-title" className="block text-sm font-medium text-ink">
+          Topic
+        </label>
+        <input
+          id="qp-title"
+          autoFocus
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          placeholder="e.g. Photosynthesis, Paging and segmentation, Big-O notation"
+          className="mt-1.5 w-full rounded-lg border border-line bg-card px-3.5 py-2.5 text-ink placeholder:text-ink-faint focus:border-note"
+        />
+
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor="qp-notes" className="block text-sm font-medium text-ink">
+            Notes
+          </label>
+          <div className="flex items-center gap-3 text-xs text-ink-soft">
+            <span className="tnum">
+              {words} words · {notes.length} / {LIMITS.notesMax}
+            </span>
+            <button
+              type="button"
+              onClick={() => fileInput.current?.click()}
+              className="cursor-pointer rounded-md border border-line px-2.5 py-1 text-ink-soft transition-colors hover:border-ink-faint hover:text-ink"
+            >
+              Load a file
+            </button>
+            <input
+              ref={fileInput}
+              type="file"
+              accept={ACCEPTED}
+              className="sr-only"
+              onChange={(event) => {
+                void readFile(event.target.files?.[0]);
+                event.target.value = "";
+              }}
+            />
+          </div>
+        </div>
+        <textarea
+          id="qp-notes"
+          rows={16}
+          maxLength={LIMITS.notesMax}
+          value={notes}
+          onChange={(event) => setNotes(event.target.value)}
+          placeholder={"One idea per line works best:\n- Occurs in the chloroplasts\n- Chlorophyll absorbs light energy\n…"}
+          className="mt-1.5 w-full resize-y rounded-lg border border-line bg-card px-3.5 py-3 font-serif text-base text-ink placeholder:font-sans placeholder:text-sm placeholder:text-ink-faint focus:border-note"
+        />
+        <p className="mt-2 text-xs text-ink-faint">
+          Each line becomes one numbered line on the report, so keep one idea per line where you can.
+        </p>
+
+        <div className="mt-6 flex flex-wrap gap-3">
+          <Button type="submit" size="lg" disabled={!ready || saving}>
+            {saving ? "Saving…" : "Save and start explaining"}
+          </Button>
+          <ButtonLink href="/" variant="secondary" size="lg">
+            Cancel
+          </ButtonLink>
+        </div>
+      </form>
+    </div>
+  );
+}

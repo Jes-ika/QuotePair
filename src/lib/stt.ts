@@ -1,16 +1,4 @@
-import { apiHeaders, readApiError } from "./client-config";
-
-/** A speech request that failed, with the server's own explanation. */
-export class TranscriptionError extends Error {
-  constructor(
-    message: string,
-    readonly code: string,
-    readonly status: number,
-  ) {
-    super(message);
-    this.name = "TranscriptionError";
-  }
-}
+import { ApiRequestError, postForm } from "./api";
 
 export interface TranscribeOptions {
   /** Technical words from the notes, to bias recognition. */
@@ -23,7 +11,7 @@ export interface TranscribeOptions {
 /**
  * Sends the clips to the server one at a time, in order. Each clip after the
  * first carries the text so far, so the recognizer hears it as one continuous
- * explanation. Returns the joined transcript.
+ * explanation. Returns the joined transcript. Fails with an ApiRequestError.
  */
 export async function transcribeClips(clips: Blob[], opts: TranscribeOptions = {}): Promise<string> {
   const parts: string[] = [];
@@ -34,19 +22,9 @@ export async function transcribeClips(clips: Blob[], opts: TranscribeOptions = {
     if (previous) form.append("previousText", previous);
     if (opts.hotwords?.length) form.append("hotwords", JSON.stringify(opts.hotwords));
 
-    const response = await fetch("/api/transcribe", {
-      method: "POST",
-      body: form,
-      headers: apiHeaders(),
-      signal: opts.signal,
-    });
-    if (!response.ok) {
-      const error = await readApiError(response);
-      throw new TranscriptionError(error.message, error.code, response.status);
-    }
-    const body = (await response.json()) as { text?: unknown };
+    const body = await postForm<{ text?: unknown }>("/api/transcribe", form, opts.signal);
     if (typeof body.text !== "string") {
-      throw new TranscriptionError("The server returned no transcript.", "bad_response", response.status);
+      throw new ApiRequestError("The server returned no transcript.", "bad_response", 200);
     }
     parts.push(body.text.trim());
     opts.onProgress?.(i + 1, clips.length);

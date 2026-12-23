@@ -38,6 +38,7 @@ export class MicRecorder {
   constructor(
     private readonly onLevel: (level: number) => void,
     private readonly onTick: (elapsedMs: number) => void,
+    /** Called when the recording reaches the maximum length. It should call `stop()`. */
     private readonly onAutoStop: (() => void) | null = null,
   ) {}
 
@@ -80,8 +81,9 @@ export class MicRecorder {
     this.meterLevel();
     this.autoStopTimer = setTimeout(() => {
       this.autoStopped = true;
-      this.onAutoStop?.();
-      this.stop().catch(() => undefined);
+      // The owner stops the recorder itself when it handles the auto-stop.
+      if (this.onAutoStop) this.onAutoStop();
+      else this.stop().catch(() => undefined);
     }, MAX_RECORDING_MS);
   }
 

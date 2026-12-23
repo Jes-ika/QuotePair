@@ -1,8 +1,11 @@
 import { modelAnalysisSchema, modelVerdictSchema, toRawVerdict, type ModelVerdict } from "./anchors";
+import { LIMITS } from "./limits";
 import { buildAnalysisMessages, citationRepairRequest, formatRepairRequest } from "./prompts";
 import { segmentText } from "./segment";
 import type { AnalysisResult, ChatMessage, ChatModel, RepairKind } from "./types";
 import { verifyVerdicts, type DropReason, type RawVerdict } from "./verdicts";
+
+export { LIMITS };
 
 /**
  * Check one explanation against one set of notes:
@@ -13,13 +16,6 @@ import { verifyVerdicts, type DropReason, type RawVerdict } from "./verdicts";
  * At most two model calls: the first, and one repair (unreadable JSON, or line
  * numbers that do not exist).
  */
-
-export const LIMITS = {
-  transcriptMin: 20,
-  transcriptMax: 12_000,
-  notesMin: 20,
-  notesMax: 60_000,
-} as const;
 
 const MAX_CALLS = 2;
 const CITATION_FAILURES: ReadonlySet<DropReason> = new Set<DropReason>([

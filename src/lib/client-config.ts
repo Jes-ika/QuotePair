@@ -28,6 +28,9 @@ export function loadConfig(): Promise<AppConfig> {
 
 const PASSCODE_KEY = "quotepair.passcode";
 
+/** Fired when the server rejects a request because its passcode is missing or wrong. */
+export const PASSCODE_REJECTED_EVENT = "quotepair:passcode-rejected";
+
 export const getPasscode = (): string | null =>
   typeof localStorage === "undefined" ? null : (localStorage.getItem(PASSCODE_KEY) ?? "");
 
@@ -37,27 +40,6 @@ export function setPasscode(passcode: string): void {
   else localStorage.removeItem(PASSCODE_KEY);
 }
 
-/** Headers every API request from this browser sends. */
-export const apiHeaders = (): Record<string, string> => {
-  const passcode = getPasscode();
-  return passcode ? { "x-qp-passcode": passcode } : {};
-};
-
-/** The error body every API route returns on failure: { error: { code, message } }. */
-export interface ApiError {
-  code: string;
-  message: string;
-}
-
-export async function readApiError(response: Response): Promise<ApiError> {
-  const fallback = { code: "http_error", message: `The server answered ${response.status}.` };
-  try {
-    const body = (await response.json()) as { error?: Partial<ApiError> };
-    return {
-      code: typeof body.error?.code === "string" ? body.error.code : fallback.code,
-      message: typeof body.error?.message === "string" ? body.error.message : fallback.message,
-    };
-  } catch {
-    return fallback;
-  }
+export function notePasscodeRejected(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(PASSCODE_REJECTED_EVENT));
 }

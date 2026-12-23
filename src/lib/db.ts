@@ -108,3 +108,11 @@ export async function saveSession(session: Session): Promise<Session> {
 
 export const deleteSession = (id: string): Promise<void> =>
   db().then((database) => database.delete("sessions", id));
+
+/** Records which verdicts the student marked as wrong on a session. */
+export async function setSessionDisagreements(id: string, disagreements: string[]): Promise<void> {
+  await db().then(async (database) => {
+    const session = await database.get("sessions", id);
+    if (session) await database.put("sessions", { ...session, disagreements });
+  });
+}
