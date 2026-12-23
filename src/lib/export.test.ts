@@ -55,7 +55,7 @@ describe("export", () => {
 
 describe("copyText", () => {
   it("copies when the browser allows it", async () => {
-    const writeText = vi.fn(async (_text: string) => {});
+    const writeText = vi.fn<(text: string) => Promise<void>>(async () => {});
     vi.stubGlobal("navigator", { clipboard: { writeText } });
     await copyText("some words");
     expect(writeText).toHaveBeenCalledWith("some words");
