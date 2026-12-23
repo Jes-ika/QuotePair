@@ -1,9 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { locateQuote } from "@/lib/highlight";
 import type { AnalysisResult } from "@/lib/types";
-import { countsOf, describeModel, sortForDisplay, VERDICT_COPY, verdictKey, type Tone } from "@/lib/verdict-copy";
+import {
+  countsOf,
+  describeModel,
+  sortForDisplay,
+  tallyOf,
+  VERDICT_COPY,
+  verdictKey,
+  type Tone,
+} from "@/lib/verdict-copy";
 import type { VerifiedQuote, VerifiedVerdict } from "@/lib/verdicts";
 import { Callout, Chip, cx } from "./ui";
 
@@ -53,8 +61,12 @@ export function ReportView({ result, disagreements, onToggleDisagreement }: Repo
     <div>
       <div className="mb-6">
         <p className="text-sm text-ink-soft">
-          You covered <strong className="font-semibold text-ink">{counts.covered}</strong> {idea(counts.covered)} and have{" "}
-          <strong className="font-semibold text-ink">{counts.flagged}</strong> to review.
+          {tallyOf(counts).map((part, index) => (
+            <Fragment key={part.label}>
+              {index > 0 ? <span aria-hidden="true"> · </span> : null}
+              <strong className="font-semibold text-ink">{part.n}</strong> {part.label}
+            </Fragment>
+          ))}
         </p>
         {result.summary ? <p className="mt-2 font-serif text-lg leading-relaxed text-ink">{result.summary}</p> : null}
         <p className="mt-2 text-xs text-ink-faint">

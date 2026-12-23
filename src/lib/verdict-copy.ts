@@ -31,16 +31,41 @@ export interface Counts {
   covered: number;
   /** Verdicts worth acting on. */
   flagged: number;
+  byKind: Record<VerdictKind, number>;
 }
 
+const ZERO_COUNTS: Record<VerdictKind, number> = { covered: 0, partial: 0, contradicts: 0, missing: 0, not_in_notes: 0 };
+
 export function countsOf(result: Pick<AnalysisResult, "verdicts">): Counts {
-  let covered = 0;
-  let flagged = 0;
-  for (const verdict of result.verdicts) {
-    if (verdict.kind === "covered") covered += 1;
-    else flagged += 1;
-  }
-  return { covered, flagged };
+  const byKind = { ...ZERO_COUNTS };
+  for (const verdict of result.verdicts) byKind[verdict.kind] += 1;
+  const total = Object.values(byKind).reduce((sum, n) => sum + n, 0);
+  return { covered: byKind.covered, flagged: total - byKind.covered, byKind };
+}
+
+export interface TallyPart {
+  n: number;
+  label: string;
+}
+
+const TALLY: [VerdictKind, (n: number) => string][] = [
+  ["contradicts", (n) => `${n === 1 ? "conflicts" : "conflict"} with your notes`],
+  ["partial", () => "partly there"],
+  ["missing", () => "not mentioned"],
+  ["not_in_notes", () => "not in your notes"],
+  ["covered", (n) => `${n === 1 ? "idea" : "ideas"} covered`],
+];
+
+/**
+ * The report's first line, one count per kind and most urgent first. A single
+ * "6 to review" would count a line the student partly explained as if they had
+ * contradicted it.
+ */
+export function tallyOf(counts: Counts): TallyPart[] {
+  return TALLY.filter(([kind]) => counts.byKind[kind] > 0).map(([kind, label]) => ({
+    n: counts.byKind[kind],
+    label: label(counts.byKind[kind]),
+  }));
 }
 
 /** Verdicts sorted flags-first, most urgent kind first, keeping the model's order within a kind. */

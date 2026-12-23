@@ -27,10 +27,13 @@ const renderReport = (over: Partial<Parameters<typeof ReportView>[0]> = {}) =>
 const card = (name: string) => screen.getByRole("heading", { name, level: 3 }).closest("article") as HTMLElement;
 
 describe("ReportView", () => {
-  it("summarises covered and flagged counts", () => {
+  it("counts the report by kind on its first line, instead of one number 'to review'", () => {
     renderReport();
-    expect(screen.getByText(/You covered/)).toHaveTextContent("You covered 4 ideas and have 4 to review.");
-    expect(screen.getByText(/Checked by built-in demo grader/)).toBeInTheDocument();
+    // One contradiction, one line partly there, two not mentioned, four covered.
+    expect(screen.getByText(/conflicts with your notes/)).toHaveTextContent(
+      "1 conflicts with your notes · 1 partly there · 2 not mentioned · 4 ideas covered",
+    );
+    expect(screen.queryByText(/to review/)).toBeNull();
   });
 
   it("shows the flags first, most urgent kind first", () => {
