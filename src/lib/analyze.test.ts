@@ -25,7 +25,7 @@ class Scripted implements ChatModel {
 
 const MITOCHONDRIA_LINE = 7; // 1-based line of "… inside the mitochondria." in the sample
 
-const reply = (verdicts: object[], summary = "Solid overall.") =>
+const reply = (verdicts: unknown[], summary = "Solid overall.") =>
   JSON.stringify({ verdicts, summary });
 
 const contradiction = (over: object = {}) => ({

@@ -1,0 +1,169 @@
+import { describe, expect, it, vi } from "vitest";
+import { HttpChatModel, ModelError } from "./llm";
+import type { ChatMessage } from "./types";
+
+const cfg = {
+  baseUrl: "https://example.test/v4/",
+  apiKey: "secret-key",
+  model: "glm-5.3-flash",
+  reasoningEffort: "low" as const,
+  timeoutMs: 5000,
+};
+
+const MESSAGES: ChatMessage[] = [
+  { role: "system", content: "sys" },
+  { role: "user", content: "hi" },
+];
+
+const ok = (content: string, usage = { prompt_tokens: 11, completion_tokens: 7 }) =>
+  new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content } }], usage }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+
+const fail = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+/** A fetch stand-in that answers each call from `replies`, and records what was sent. */
+function stubFetch(...replies: Response[]) {
+  const sent: { url: string; init: RequestInit }[] = [];
+  const fn = vi.fn(async (input: string | URL | Request, init: RequestInit) => {
+    sent.push({ url: String(input), init });
+    const reply = replies.shift();
+    if (!reply) throw new Error("no reply scripted");
+    return reply;
+  });
+  return { fetch: fn as unknown as typeof fetch, sent };
+}
+
+const bodyOf = (init: RequestInit) => JSON.parse(String(init.body)) as Record<string, unknown>;
+
+describe("HttpChatModel.complete", () => {
+  it("posts to the chat endpoint with bearer auth and the documented GLM parameters", async () => {
+    const { fetch, sent } = stubFetch(ok('{"verdicts":[]}'));
+    const model = new HttpChatModel(cfg, fetch);
+    await model.complete(MESSAGES, { json: true, maxTokens: 1500 });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toBe("https://example.test/v4/chat/completions");
+    expect(sent[0]!.init.method).toBe("POST");
+    expect((sent[0]!.init.headers as Record<string, string>).Authorization).toBe("Bearer secret-key");
+    expect(bodyOf(sent[0]!.init)).toEqual({
+      model: "glm-5.3-flash",
+      messages: MESSAGES,
+      temperature: 0.2,
+      max_tokens: 1500,
+      reasoning_effort: "low",
+      response_format: { type: "json_object" },
+    });
+  });
+
+  it("returns the reply text and the token usage", async () => {
+    const { fetch } = stubFetch(ok("hello"));
+    expect(await new HttpChatModel(cfg, fetch).complete(MESSAGES, { json: true })).toEqual({
+      text: "hello",
+      promptTokens: 11,
+      completionTokens: 7,
+    });
+  });
+
+  it("asks for plain text when json is not requested", async () => {
+    const { fetch, sent } = stubFetch(ok("hello"));
+    await new HttpChatModel(cfg, fetch).complete(MESSAGES);
+    expect(bodyOf(sent[0]!.init).response_format).toBeUndefined();
+    expect(bodyOf(sent[0]!.init).max_tokens).toBe(2000);
+  });
+
+  it("leaves out reasoning_effort when none is configured", async () => {
+    const { fetch, sent } = stubFetch(ok("hello"));
+    await new HttpChatModel({ baseUrl: cfg.baseUrl, apiKey: "k", model: "m" }, fetch).complete(MESSAGES);
+    expect(bodyOf(sent[0]!.init).reasoning_effort).toBeUndefined();
+  });
+
+  it("reports a provider refusal with its status and message", async () => {
+    const { fetch } = stubFetch(fail(429, { code: 1302, message: "rate limited" }));
+    const call = new HttpChatModel(cfg, fetch).complete(MESSAGES, { json: true });
+    await expect(call).rejects.toMatchObject({ name: "ModelError", kind: "http", status: 429 });
+    await expect(call).rejects.toThrow(/HTTP 429: rate limited/);
+  });
+
+  it("copes with a refusal that is not JSON", async () => {
+    const { fetch } = stubFetch(new Response("<html>bad gateway</html>", { status: 502 }));
+    await expect(new HttpChatModel(cfg, fetch).complete(MESSAGES, { json: true })).rejects.toMatchObject({
+      kind: "http",
+      status: 502,
+    });
+  });
+
+  it("tries again without JSON mode when the model does not offer it, and remembers", async () => {
+    const { fetch, sent } = stubFetch(
+      fail(400, { code: 1214, message: "response_format is not supported by this model" }),
+      ok("first"),
+      ok("second"),
+    );
+    const model = new HttpChatModel(cfg, fetch);
+
+    expect((await model.complete(MESSAGES, { json: true })).text).toBe("first");
+    expect(sent).toHaveLength(2);
+    expect(bodyOf(sent[0]!.init).response_format).toEqual({ type: "json_object" });
+    expect(bodyOf(sent[1]!.init).response_format).toBeUndefined();
+
+    await model.complete(MESSAGES, { json: true });
+    expect(sent).toHaveLength(3); // no wasted first attempt this time
+    expect(bodyOf(sent[2]!.init).response_format).toBeUndefined();
+  });
+
+  it("does not retry other 400s", async () => {
+    const { fetch, sent } = stubFetch(fail(400, { message: "messages: invalid role" }));
+    await expect(new HttpChatModel(cfg, fetch).complete(MESSAGES, { json: true })).rejects.toMatchObject({ status: 400 });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("reports a timeout as a timeout", async () => {
+    const fetchImpl = vi.fn(async () => {
+      const error = new Error("The operation was aborted due to timeout");
+      error.name = "TimeoutError";
+      throw error;
+    }) as unknown as typeof fetch;
+    await expect(new HttpChatModel(cfg, fetchImpl).complete(MESSAGES, { json: true })).rejects.toMatchObject({
+      name: "ModelError",
+      kind: "timeout",
+    });
+  });
+
+  it("reports an unreachable provider as a network failure", async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError("fetch failed");
+    }) as unknown as typeof fetch;
+    await expect(new HttpChatModel(cfg, fetchImpl).complete(MESSAGES, { json: true })).rejects.toMatchObject({
+      kind: "network",
+    });
+  });
+
+  it("reports an empty reply as empty", async () => {
+    const { fetch } = stubFetch(ok("   "));
+    await expect(new HttpChatModel(cfg, fetch).complete(MESSAGES, { json: true })).rejects.toMatchObject({ kind: "empty" });
+  });
+
+  it("tolerates a missing usage block", async () => {
+    const { fetch } = stubFetch(new Response(JSON.stringify({ choices: [{ message: { content: "x" } }] }), { status: 200 }));
+    expect(await new HttpChatModel(cfg, fetch).complete(MESSAGES, { json: true })).toEqual({
+      text: "x",
+      promptTokens: undefined,
+      completionTokens: undefined,
+    });
+  });
+
+  it("names itself after the model", () => {
+    expect(new HttpChatModel(cfg).name).toBe("glm-5.3-flash");
+  });
+});
+
+describe("ModelError", () => {
+  it("is an Error with a kind and optional status", () => {
+    const error = new ModelError("boom", "http", 500);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toMatchObject({ name: "ModelError", message: "boom", kind: "http", status: 500 });
+    expect(new ModelError("boom", "timeout").status).toBeUndefined();
+  });
+});
