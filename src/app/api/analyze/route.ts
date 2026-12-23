@@ -88,6 +88,14 @@ function failure(error: unknown, headers: Record<string, string>): NextResponse 
     // The provider's own message is logged here, server-side only.
     console.error(`[analyze] model ${error.kind}: ${error.message}`);
     if (error.kind === "timeout") return jsonError(504, "grader_timeout", "The grader took too long. Try again.", headers);
+    if (error.kind === "not_paid") {
+      return jsonError(
+        503,
+        "grader_not_paid",
+        "This deployment's key has no model credit, so explanations can't be checked.",
+        headers,
+      );
+    }
     if (error.status === 429) return jsonError(503, "grader_busy", "The grader is busy right now. Try again in a moment.", headers);
     if (error.status === 401 || error.status === 403) {
       return jsonError(503, "grader_key_rejected", "The model key was rejected. Whoever runs this deployment needs to fix it.", headers);

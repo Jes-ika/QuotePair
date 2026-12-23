@@ -40,7 +40,7 @@ const RULES: Rule[] = [
     said: /chlorophyll/i,
     noted: /Chlorophyll absorbs light energy/i,
     explanation: "You said chlorophyll captures light energy, which is what your notes say.",
-    drillPrompt: "Which wavelengths does chlorophyll absorb, and which does it reflect?",
+    drillPrompt: null,
   },
   {
     kind: "covered",
@@ -60,14 +60,6 @@ const RULES: Rule[] = [
   },
   {
     kind: "covered",
-    concept: "Oxygen is released",
-    said: /oxygen/i,
-    noted: /releasing O2/i,
-    explanation: "You said oxygen is given off as a by-product, as your notes do.",
-    drillPrompt: null,
-  },
-  {
-    kind: "covered",
     concept: "Starch and respiration",
     said: /starch/i,
     noted: /Glucose is stored as starch/i,
@@ -75,12 +67,15 @@ const RULES: Rule[] = [
     drillPrompt: null,
   },
   {
-    kind: "missing",
+    // One notes line, one verdict: the student said one of the things it states.
+    kind: "partial",
     concept: "The light-dependent reactions",
+    said: /oxygen/i,
     noted: /Light-dependent reactions/i,
-    absent: /thylakoid|light-dependent|NADPH/i,
+    tHighlight: "oxygen is given off",
+    nHighlight: "Light-dependent reactions",
     explanation:
-      "Your notes describe the light-dependent reactions in the thylakoid membranes, which make ATP and NADPH and split water. You didn't mention this stage.",
+      "You said oxygen is given off. Your notes add that the light-dependent reactions take place in the thylakoid membranes, making ATP and NADPH and splitting water.",
     drillPrompt: "What happens during the light-dependent reactions, and where?",
   },
   {

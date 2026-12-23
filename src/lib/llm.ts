@@ -16,7 +16,7 @@ export interface HttpModelConfig {
   timeoutMs?: number;
 }
 
-export type ModelFailure = "http" | "timeout" | "network" | "empty";
+export type ModelFailure = "http" | "timeout" | "network" | "empty" | "not_paid";
 
 export class ModelError extends Error {
   constructor(
@@ -36,14 +36,43 @@ interface Upstream {
   json: unknown;
 }
 
+/** Waits before a failed request is tried again. Injectable, so tests never really wait. */
+export type Wait = (ms: number) => Promise<void>;
+
+const waitReally: Wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Pauses before the second and third attempts at a request the provider put on
+ * hold. The Coding Plan refused the third call in a quick run of small ones
+ * with "1302 Rate limit reached for requests", so two students pressing
+ * "Check" in the same second must not be shown an error.
+ */
+const HOLD_WAITS_MS = [1200, 3000];
+
+/** z.ai wraps failures as {"error":{"code","message"}}; other providers put them at the top level. */
 const providerMessage = (json: unknown): string => {
-  const message = (json as { message?: unknown; error?: { message?: unknown } } | null)?.message;
+  const body = json as { message?: unknown; error?: { message?: unknown } } | null;
+  const message = body?.error?.message ?? body?.message;
   return typeof message === "string" ? message.trim().slice(0, 300) : "";
+};
+
+const providerCode = (json: unknown): string => {
+  const body = json as { code?: unknown; error?: { code?: unknown } } | null;
+  const code = body?.error?.code ?? body?.code;
+  return typeof code === "string" || typeof code === "number" ? String(code) : "";
 };
 
 /** True when the provider refused the request because of JSON mode itself. */
 const rejectsJsonMode = (upstream: Upstream): boolean =>
   upstream.status === 400 && /response_format|json/i.test(providerMessage(upstream.json));
+
+/** z.ai answers 429 both for "slow down" and for "this key has no credit" (code 1113). Only the first passes with time. */
+const hasNoCredit = (upstream: Upstream): boolean =>
+  upstream.status === 429 && (providerCode(upstream.json) === "1113" || /insufficient balance|no resource package/i.test(providerMessage(upstream.json)));
+
+/** A failure that is about timing, not about this request: worth another attempt. */
+const worthRetry = (upstream: Upstream): boolean =>
+  (upstream.status === 429 && !hasNoCredit(upstream)) || upstream.status === 502 || upstream.status === 503;
 
 export class HttpChatModel implements ChatModel {
   readonly name: string;
@@ -53,6 +82,7 @@ export class HttpChatModel implements ChatModel {
   constructor(
     private readonly cfg: HttpModelConfig,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly wait: Wait = waitReally,
   ) {
     this.name = cfg.model;
   }
@@ -70,18 +100,26 @@ export class HttpChatModel implements ChatModel {
     if (this.cfg.reasoningEffort) body.reasoning_effort = this.cfg.reasoningEffort;
     if (opts.json && this.jsonMode) body.response_format = { type: "json_object" };
 
-    let upstream = await this.post(body);
+    // Every attempt, waits included, has to fit inside the one timeout.
+    const deadline = Date.now() + (this.cfg.timeoutMs ?? 60_000);
+    let upstream = await this.post(body, deadline);
     if (!upstream.ok && opts.json && this.jsonMode && rejectsJsonMode(upstream)) {
       delete body.response_format;
       this.jsonMode = false;
-      upstream = await this.post(body);
+      upstream = await this.post(body, deadline);
+    }
+    for (let attempt = 0; !upstream.ok && worthRetry(upstream) && attempt < HOLD_WAITS_MS.length; attempt += 1) {
+      const pause = HOLD_WAITS_MS[attempt]!;
+      if (Date.now() + pause >= deadline) break;
+      await this.wait(pause);
+      upstream = await this.post(body, deadline);
     }
 
     if (!upstream.ok) {
       const detail = providerMessage(upstream.json);
       throw new ModelError(
         `The model provider returned HTTP ${upstream.status}${detail ? `: ${detail}` : ""}`,
-        "http",
+        hasNoCredit(upstream) ? "not_paid" : "http",
         upstream.status,
       );
     }
@@ -99,7 +137,7 @@ export class HttpChatModel implements ChatModel {
     };
   }
 
-  private async post(body: unknown): Promise<Upstream> {
+  private async post(body: unknown, deadline: number): Promise<Upstream> {
     let res: Response;
     try {
       res = await this.fetchImpl(`${this.cfg.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
@@ -109,7 +147,7 @@ export class HttpChatModel implements ChatModel {
           Authorization: `Bearer ${this.cfg.apiKey}`,
         },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(this.cfg.timeoutMs ?? 60_000),
+        signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
         cache: "no-store",
       });
     } catch (error) {

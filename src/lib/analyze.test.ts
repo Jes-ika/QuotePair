@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AnalysisError, analyzeExplanation } from "./analyze";
+import { LIMITS } from "./limits";
 import { MockChatModel } from "./mock-model";
 import { SAMPLE_TRANSCRIPT, SEED_TOPICS } from "./seed-topics";
 import type { ChatMessage, ChatModel, ChatTurn } from "./types";
@@ -12,11 +13,13 @@ class Scripted implements ChatModel {
   readonly name = "scripted";
   calls = 0;
   readonly requests: ChatMessage[][] = [];
+  readonly budgets: (number | undefined)[] = [];
   constructor(private readonly replies: string[]) {}
 
-  async complete(messages: ChatMessage[]): Promise<ChatTurn> {
+  async complete(messages: ChatMessage[], opts?: { json?: boolean; maxTokens?: number }): Promise<ChatTurn> {
     this.calls += 1;
     this.requests.push(messages);
+    this.budgets.push(opts?.maxTokens);
     const reply = this.replies[this.calls - 1];
     if (reply === undefined) throw new Error(`no reply scripted for call ${this.calls}`);
     return { text: reply, promptTokens: 100, completionTokens: 50 };
@@ -64,16 +67,20 @@ describe("analyzeExplanation — the happy path", () => {
     });
 
     const missing = result.verdicts.filter((v) => v.kind === "missing");
-    expect(missing.map((v) => v.concept).sort()).toEqual([
-      "The Calvin cycle",
-      "The light-dependent reactions",
-      "What limits the rate",
-    ]);
+    expect(missing.map((v) => v.concept).sort()).toEqual(["The Calvin cycle", "What limits the rate"]);
     for (const v of missing) {
       expect(v.transcriptQuote).toBeNull();
       expect(v.noteQuote?.scope).toBe("unit");
       expect(result.units.n[v.noteQuote!.unit!]).toBe(v.noteQuote!.context);
     }
+
+    // A notes line the student partly addressed is "partial", once, with both sides quoted.
+    const partial = result.verdicts.find((v) => v.kind === "partial");
+    expect(partial).toMatchObject({
+      concept: "The light-dependent reactions",
+      transcriptQuote: { text: "oxygen is given off", unit: 5 },
+      noteQuote: { text: "Light-dependent reactions", unit: 4 },
+    });
 
     expect(result.meta).toMatchObject({ model: "mock", calls: 1, repair: "none", invalidItems: 0 });
     expect(result.dropped).toEqual([]);
@@ -213,6 +220,31 @@ describe("analyzeExplanation — robustness", () => {
     await expect(analyzeExplanation({ ...input, transcript: "too short" }, model)).rejects.toMatchObject({ code: "invalid_input" });
     await expect(analyzeExplanation({ ...input, notes: "x".repeat(60_001) }, model)).rejects.toMatchObject({ code: "invalid_input" });
     await expect(analyzeExplanation({ ...input, notes: " \n " }, model)).rejects.toMatchObject({ code: "invalid_input" });
+  });
+
+  it("refuses notes too long for one check to grade, before calling the model", async () => {
+    const lines = (count: number) => Array.from({ length: count }, (_, i) => `- Fact number ${i + 1} about the topic.`).join("\n");
+    const model = new MockChatModel();
+    const call = vi.spyOn(model, "complete");
+
+    await expect(analyzeExplanation({ ...input, notes: lines(LIMITS.notesMaxLines + 1) }, model)).rejects.toMatchObject({
+      name: "AnalysisError",
+      code: "invalid_input",
+      message: expect.stringContaining(`one check covers ${LIMITS.notesMaxLines}`),
+    });
+    expect(call).not.toHaveBeenCalled();
+
+    // Exactly at the limit is fine, and the reply budget grows with the number of lines.
+    const atLimit = new Scripted([reply([contradiction()])]);
+    await analyzeExplanation({ ...input, notes: lines(LIMITS.notesMaxLines) }, atLimit);
+    expect(atLimit.budgets[0]).toBe(6000);
+  });
+
+  it("gives the model room for one verdict per line, and no blank cheque", async () => {
+    // The sample has 7 transcript lines and 9 notes lines: 1500 tokens plus 130 for each.
+    const model = new Scripted([reply([contradiction()])]);
+    await analyzeExplanation(input, model);
+    expect(model.budgets[0]).toBe(1500 + 130 * 16);
   });
 
   it("works when the transcript has no punctuation at all", async () => {

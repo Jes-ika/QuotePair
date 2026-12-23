@@ -60,6 +60,37 @@ describe("segmentText — notes", () => {
     expect(texts('He said "it is O(1)." Then left.')).toEqual(['He said "it is O(1)."', "Then left."]);
   });
 
+  it("ends a sentence after a lone small letter, as technical text does", () => {
+    expect(texts("It grows with the input size n. The loop runs once. Then it stops.")).toEqual([
+      "It grows with the input size n.",
+      "The loop runs once.",
+      "Then it stops.",
+    ]);
+    expect(texts("That gives O(n). Each level halves the problem.")).toEqual(["That gives O(n).", "Each level halves the problem."]);
+  });
+
+  it("cuts a long run-on sentence at a sentence end, even after a lone capital", () => {
+    // 14 + 20 words. The only comma comes late, and a lone capital may be an initial.
+    const runOn =
+      "An algorithm that is twice as fast still has exactly the same big O. Usually we look at the average case, " +
+      "because that is what matters in practice and what people expect to see.";
+    expect(texts(runOn, 28)).toEqual([
+      "An algorithm that is twice as fast still has exactly the same big O.",
+      "Usually we look at the average case, because that is what matters in practice and what people expect to see.",
+    ]);
+  });
+
+  it("prefers a sentence end even when the hard cut would leave only a sliver", () => {
+    // 31 words. Cutting at 28 would leave three words, which used to be folded back in.
+    const runOn =
+      "Big-O cares a lot about constant factors, so an algorithm that's twice as fast has a different O. " +
+      "Usually we look at the average case, because that's what matters in practice.";
+    expect(texts(runOn, 28)).toEqual([
+      "Big-O cares a lot about constant factors, so an algorithm that's twice as fast has a different O.",
+      "Usually we look at the average case, because that's what matters in practice.",
+    ]);
+  });
+
   it("cuts long sentences into word-bounded pieces, folding short tails", () => {
     const long = Array.from({ length: 65 }, (_, i) => `w${i + 1}`).join(" ");
     const pieces = texts(long, 28);

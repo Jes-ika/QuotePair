@@ -22,6 +22,8 @@ const MIN_TAIL_WORDS = 5;
 const PUNCT_LOOKBACK_WORDS = 10;
 /** Half of maxWords: a piece is never shortened below this. */
 const PUNCT_MIN_FRACTION = 0.5;
+/** A third of maxWords: a cut may move this far back to land on a sentence end. */
+const SENTENCE_MIN_FRACTION = 1 / 3;
 
 const CLOSERS = new Set(['"', "'", "\u201d", "\u2019", ")", "]", "*", "_"]);
 const ABBREVIATIONS = new Set([
@@ -68,7 +70,15 @@ function isAbbreviation(line: string, dotIdx: number): boolean {
   while (start > 0 && /[A-Za-z]/.test(line[start - 1]!)) start--;
   const run = line.slice(start, dotIdx);
   if (!run) return false;
-  return run.length === 1 || ABBREVIATIONS.has(run.toLowerCase());
+  // "e.g.", "i.e.", "U.S.": what follows an inner dot is not a word of its own.
+  if (/(^|\s)[A-Za-z]\.$/.test(line.slice(0, start))) return true;
+  // "p. 4", "pp. 12", "sec. 3": a word followed by a number is a label, not a sentence end.
+  if (/^\s+\d/.test(line.slice(dotIdx + 1))) return true;
+  if (run.length > 1) return ABBREVIATIONS.has(run.toLowerCase());
+  // A lone capital may be an initial ("A. Turing"); whether it really is one is
+  // settled in splitLong, where a sentence boundary is the best place to cut.
+  // A lone small letter is a variable the sentence ends on: "…grows with n."
+  return /^[A-Z]$/.test(run);
 }
 
 function splitSentences(line: string): string[] {
@@ -104,7 +114,16 @@ function splitSentences(line: string): string[] {
   return out.filter(Boolean);
 }
 
-/** Cuts a long sentence into pieces of roughly `maxWords` words, preferring pauses. */
+/** How good a place word `p` is to end a piece: lower is better, 9 is nowhere special. */
+function cutRank(words: string[], p: number): number {
+  if (p <= 0 || p >= words.length) return 9;
+  // A ". Capital" boundary the splitter left alone (a lone capital may be an initial).
+  if (/[.!?]["')\]]*$/.test(words[p - 1]!) && /^[A-Z]/.test(words[p]!)) return 0;
+  if (/[,;:\u2014\u2013-]["')\]]*$/.test(words[p - 1]!)) return 1;
+  return 9;
+}
+
+/** Cuts a long sentence into pieces of roughly `maxWords` words, preferring sentence ends, then pauses. */
 function splitLong(sentence: string, maxWords: number): string[] {
   const words = sentence.split(" ");
   if (words.length <= maxWords) return [sentence];
@@ -113,19 +132,21 @@ function splitLong(sentence: string, maxWords: number): string[] {
   let start = 0;
   while (start < words.length) {
     let end = Math.min(start + maxWords, words.length);
-    if (words.length - end < MIN_TAIL_WORDS) {
-      end = words.length; // fold a short tail into this piece
-    } else {
-      const earliest = start + Math.floor(maxWords * PUNCT_MIN_FRACTION);
-      const latest = Math.min(end, start + maxWords);
-      for (let p = latest; p > earliest; p--) {
-        if (/[,;:\u2014\u2013-]$/.test(words[p - 1]!)) {
-          end = p;
-          break;
-        }
-        if (latest - p >= PUNCT_LOOKBACK_WORDS) break;
-      }
+    const earliest = start + Math.floor(maxWords * PUNCT_MIN_FRACTION);
+    const latest = end;
+    const shortest = start + Math.floor(maxWords * SENTENCE_MIN_FRACTION);
+    let best = 9;
+    for (let p = latest; p > start; p--) {
+      const rank = cutRank(words, p);
+      if (rank >= best) continue;
+      const wordsIn = p - start;
+      const tooShort = rank === 0 ? wordsIn < shortest : wordsIn < earliest || latest - p >= PUNCT_LOOKBACK_WORDS;
+      if (tooShort) continue;
+      best = rank;
+      end = p; // scanning back from the limit, the latest boundary of a rank wins
+      if (rank === 0) break;
     }
+    if (words.length - end < MIN_TAIL_WORDS) end = words.length; // fold a short tail into this piece
     out.push(words.slice(start, end).join(" "));
     start = end;
   }

@@ -16,6 +16,11 @@ and matching is exact line equality, with no judgement call at scoring time.
 | `missing`              | notes line n: status missing                              |
 | `not_in_notes`         | transcript line t: a checkable claim the notes don't cover |
 
+The app keeps at most one verdict per notes line, apart from several
+`contradicts`. When its grader sends verdicts that disagree about a line (a
+`missing` beside a `covered`), the app shows the flag and drops the
+reassurance, so that is the prediction that gets scored.
+
 ## Sets
 
 - **Set A: development, 20 explanations.** Prompt tuning happens ONLY here.

@@ -158,6 +158,7 @@ describe("describeFailure", () => {
     ["busy", new ApiRequestError("x", "grader_busy", 503), "grader", "The service is busy", true],
     ["key rejected", new ApiRequestError("x", "stt_key_rejected", 503), "speech", "The key was rejected", false],
     ["speech not paid", new ApiRequestError("x", "stt_not_paid", 503), "speech", "Speech recognition isn't available", false],
+    ["grader not paid", new ApiRequestError("x", "grader_not_paid", 503), "grader", "The grader isn't available", false],
     ["microphone", new ApiRequestError("Microphone access was blocked.", "microphone", 0), "speech", "The microphone didn't open", true],
     ["offline", new ApiRequestError("The browser is offline.", "offline", 0), "grader", "Couldn't reach the server", true],
     ["too large", new ApiRequestError("That audio clip is too large.", "too_large", 413), "speech", "Too large", false],

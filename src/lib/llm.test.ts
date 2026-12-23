@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, type Mock } from "vitest";
 import { HttpChatModel, ModelError } from "./llm";
 import type { ChatMessage } from "./types";
 
@@ -35,6 +35,9 @@ function stubFetch(...replies: Response[]) {
   });
   return { fetch: fn as unknown as typeof fetch, sent };
 }
+
+/** A wait that returns at once, so no test sits out a retry pause. */
+const instantWait = (): Mock<(ms: number) => Promise<void>> => vi.fn<(ms: number) => Promise<void>>(async () => {});
 
 const bodyOf = (init: RequestInit) => JSON.parse(String(init.body)) as Record<string, unknown>;
 
@@ -81,23 +84,85 @@ describe("HttpChatModel.complete", () => {
   });
 
   it("reports a provider refusal with its status and message", async () => {
-    const { fetch } = stubFetch(fail(429, { code: 1302, message: "rate limited" }));
-    const call = new HttpChatModel(cfg, fetch).complete(MESSAGES, { json: true });
+    // The shape z.ai sends (seen live: code 1113 for a key without credit).
+    const zai = stubFetch(
+      fail(429, { error: { code: "1302", message: "rate limited" } }),
+      fail(429, { error: { code: "1302", message: "rate limited" } }),
+      fail(429, { error: { code: "1302", message: "rate limited" } }),
+    );
+    const call = new HttpChatModel(cfg, zai.fetch, instantWait()).complete(MESSAGES, { json: true });
     await expect(call).rejects.toMatchObject({ name: "ModelError", kind: "http", status: 429 });
     await expect(call).rejects.toThrow(/HTTP 429: rate limited/);
+
+    // Flatter shape used by other OpenAI-compatible providers.
+    const flat = stubFetch(fail(400, { message: "slow down" }));
+    await expect(new HttpChatModel(cfg, flat.fetch).complete(MESSAGES, { json: true })).rejects.toThrow(
+      /HTTP 400: slow down/,
+    );
   });
 
   it("copes with a refusal that is not JSON", async () => {
-    const { fetch } = stubFetch(new Response("<html>bad gateway</html>", { status: 502 }));
-    await expect(new HttpChatModel(cfg, fetch).complete(MESSAGES, { json: true })).rejects.toMatchObject({
+    const gateway = () => new Response("<html>bad gateway</html>", { status: 502 });
+    const { fetch, sent } = stubFetch(gateway(), gateway(), gateway());
+    await expect(new HttpChatModel(cfg, fetch, instantWait()).complete(MESSAGES, { json: true })).rejects.toMatchObject({
       kind: "http",
       status: 502,
+    });
+    expect(sent).toHaveLength(3);
+  });
+
+  describe("when the provider puts a request on hold", () => {
+    const limited = () => fail(429, { error: { code: "1302", message: "Rate limit reached for requests" } });
+    const noCredit = () => fail(429, { error: { code: "1113", message: "Insufficient balance or no resource package. Please recharge." } });
+
+    it("waits and tries again", async () => {
+      const { fetch, sent } = stubFetch(limited(), ok("second"));
+      const wait = instantWait();
+      expect((await new HttpChatModel(cfg, fetch, wait).complete(MESSAGES, { json: true })).text).toBe("second");
+      expect(sent).toHaveLength(2);
+      expect(wait.mock.calls.map((call) => call[0])).toEqual([1200]);
+    });
+
+    it("also tries again after a gateway error", async () => {
+      const { fetch, sent } = stubFetch(fail(503, { message: "upstream unavailable" }), ok("back"));
+      expect((await new HttpChatModel(cfg, fetch, instantWait()).complete(MESSAGES)).text).toBe("back");
+      expect(sent).toHaveLength(2);
+    });
+
+    it("gives up after two waits and reports the refusal", async () => {
+      const { fetch, sent } = stubFetch(limited(), limited(), limited());
+      const wait = instantWait();
+      await expect(new HttpChatModel(cfg, fetch, wait).complete(MESSAGES)).rejects.toMatchObject({ kind: "http", status: 429 });
+      expect(sent).toHaveLength(3);
+      expect(wait.mock.calls.map((call) => call[0])).toEqual([1200, 3000]);
+    });
+
+    it("never waits on a key without model credit, which time will not fix", async () => {
+      const { fetch, sent } = stubFetch(noCredit(), ok("never reached"));
+      const wait = instantWait();
+      await expect(new HttpChatModel(cfg, fetch, wait).complete(MESSAGES)).rejects.toMatchObject({
+        kind: "not_paid",
+        status: 429,
+      });
+      expect(sent).toHaveLength(1);
+      expect(wait).not.toHaveBeenCalled();
+    });
+
+    it("does not wait past its own timeout", async () => {
+      const { fetch, sent } = stubFetch(limited(), limited(), ok("too late"));
+      const wait = instantWait();
+      // 2000 ms in all: room for the first pause, not for the second.
+      await expect(new HttpChatModel({ ...cfg, timeoutMs: 2000 }, fetch, wait).complete(MESSAGES)).rejects.toMatchObject({
+        status: 429,
+      });
+      expect(sent).toHaveLength(2);
+      expect(wait.mock.calls.map((call) => call[0])).toEqual([1200]);
     });
   });
 
   it("tries again without JSON mode when the model does not offer it, and remembers", async () => {
     const { fetch, sent } = stubFetch(
-      fail(400, { code: 1214, message: "response_format is not supported by this model" }),
+      fail(400, { error: { code: "1214", message: "response_format is not supported by this model" } }),
       ok("first"),
       ok("second"),
     );

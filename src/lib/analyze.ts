@@ -117,8 +117,16 @@ export async function analyzeExplanation(
   if (tUnits.length === 0 || nUnits.length === 0) {
     throw new AnalysisError("invalid_input", "There is nothing to read in the explanation or the notes.");
   }
+  if (nUnits.length > LIMITS.notesMaxLines) {
+    throw new AnalysisError(
+      "invalid_input",
+      `These notes run to ${nUnits.length} numbered lines, and one check covers ${LIMITS.notesMaxLines}. Add them as two topics.`,
+    );
+  }
   const tSource = tUnits.join("\n");
   const nSource = nUnits.join("\n");
+  // Room for one verdict per line plus thinking. A reply cut off at the cap is unreadable.
+  const budget = Math.min(6000, Math.max(2400, 1500 + 130 * (nUnits.length + tUnits.length)));
 
   let calls = 0;
   let promptTokens = 0;
@@ -132,13 +140,13 @@ export async function analyzeExplanation(
   };
 
   const messages = buildAnalysisMessages(input.topicTitle, tUnits, nUnits);
-  const first = await call(messages, 2400);
+  const first = await call(messages, budget);
   const history: ChatMessage[] = [...messages, { role: "assistant", content: first.text }];
 
   let repair: RepairKind = "none";
   let parsed = parseAnalysis(first.text);
   if (!parsed) {
-    const again = await call([...history, { role: "user", content: formatRepairRequest() }], 2400);
+    const again = await call([...history, { role: "user", content: formatRepairRequest() }], budget);
     repair = "format";
     parsed = parseAnalysis(again.text);
     if (!parsed) throw new AnalysisError("bad_output", "The grader did not return a readable analysis.");

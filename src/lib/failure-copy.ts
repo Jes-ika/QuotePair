@@ -59,6 +59,8 @@ export function describeFailure(error: ApiRequestError, service: Service): Failu
         body: "Whoever runs this deployment needs to fix its model key.",
         retry: false,
       };
+    case "grader_not_paid":
+      return { title: "The grader isn't available", body: error.message, retry: false };
     case "stt_not_paid":
       return { title: "Speech recognition isn't available", body: error.message, retry: false };
     case "too_large":

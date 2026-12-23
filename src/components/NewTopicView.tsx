@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { newId, saveTopic } from "@/lib/db";
 import { LIMITS } from "@/lib/limits";
-import { countWords } from "@/lib/segment";
+import { countWords, segmentText } from "@/lib/segment";
 import type { Topic } from "@/lib/types";
 import { errorMessage } from "@/lib/use-loaded";
 import { Button, ButtonLink, Callout, PageTitle } from "./ui";
@@ -21,7 +21,10 @@ export function NewTopicView() {
   const fileInput = useRef<HTMLInputElement>(null);
 
   const words = countWords(notes);
-  const ready = title.trim().length > 0 && notes.trim().length >= LIMITS.notesMin;
+  // The same count the server makes, so a topic can never be saved that a check would refuse.
+  const lines = notes.trim() ? segmentText(notes).length : 0;
+  const tooLong = lines > LIMITS.notesMaxLines;
+  const ready = title.trim().length > 0 && notes.trim().length >= LIMITS.notesMin && !tooLong;
 
   async function save(): Promise<void> {
     if (!ready || saving) return;
@@ -98,7 +101,7 @@ export function NewTopicView() {
           </label>
           <div className="flex items-center gap-3 text-xs text-ink-soft">
             <span className="tnum">
-              {words} words · {notes.length} / {LIMITS.notesMax}
+              {lines} / {LIMITS.notesMaxLines} lines · {words} words
             </span>
             <button
               type="button"
@@ -129,8 +132,17 @@ export function NewTopicView() {
           className="mt-1.5 w-full resize-y rounded-lg border border-line bg-card px-3.5 py-3 font-serif text-base text-ink placeholder:font-sans placeholder:text-sm placeholder:text-ink-faint focus:border-note"
         />
         <p className="mt-2 text-xs text-ink-faint">
-          Each line becomes one numbered line on the report, so keep one idea per line where you can.
+          Each line becomes one numbered line on the report, so keep one idea per line where you can. One check covers{" "}
+          {LIMITS.notesMaxLines} lines: about one lecture topic.
         </p>
+        {tooLong ? (
+          <Callout tone="warn" title="These notes are too long for one check" className="mt-3">
+            <p>
+              They come to {lines} numbered lines and one check covers {LIMITS.notesMaxLines}. Split them into two
+              topics, by section or lecture, and check each one on its own.
+            </p>
+          </Callout>
+        ) : null}
 
         <div className="mt-6 flex flex-wrap gap-3">
           <Button type="submit" size="lg" disabled={!ready || saving}>

@@ -230,7 +230,7 @@ export function ExplainView({ topicId }: { topicId: string }) {
           <p className="mt-4 font-medium text-ink">The grader is reading your explanation and your notes.</p>
           <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-ink-soft">
             Both are split into numbered lines, the grader points at the lines behind each point, and every citation
-            is verified. This usually takes 10 to 30 seconds.
+            is verified. This usually takes 10 to 30 seconds, longer for long notes.
           </p>
           <p className="tnum mt-4 text-xs text-ink-faint">{formatClock(elapsedMs)} elapsed</p>
           <Button variant="ghost" className="mt-3" onClick={() => abortRef.current?.abort()}>

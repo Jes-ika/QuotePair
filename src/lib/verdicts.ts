@@ -231,8 +231,8 @@ const anchorOf = (v: VerifiedVerdict): string => {
 
 /**
  * Verify a batch. Repeated concepts and repeated (kind, line, line) anchors
- * are dropped; a `covered` verdict is dropped when a flag already exists for
- * the same pair of lines.
+ * are dropped; on a notes line that carries disagreeing verdicts, the flag is
+ * kept and the reassurance goes.
  */
 export function verifyVerdicts(
   raws: RawVerdict[],
@@ -272,26 +272,39 @@ export function verifyVerdicts(
     accept(v);
   }
 
-  dropCoveredWhereFlagged(verdicts, dropped);
+  settleNotesLines(verdicts, dropped);
   return { verdicts, dropped };
 }
 
-/** A `covered` on the same two lines as a `partial`/`contradicts` is a model inconsistency: keep the flag. */
-function dropCoveredWhereFlagged(verdicts: VerifiedVerdict[], dropped: DroppedVerdict[]): void {
-  const pair = (v: VerifiedVerdict) => `${v.transcriptQuote?.unit ?? "-"}|${v.noteQuote?.unit ?? "-"}`;
-  const flagged = new Set<string>();
+/**
+ * The grader is asked for one verdict per notes line. When it sends verdicts
+ * that disagree about a line, the student is shown the flag, never the
+ * reassurance: a line a transcript line is cited against has been addressed,
+ * so it cannot also be "missing", and a line that is contradicted or only
+ * partly there has no use for a "covered". The grader's first verdict stays.
+ */
+function settleNotesLines(verdicts: VerifiedVerdict[], dropped: DroppedVerdict[]): void {
+  const byLine = new Map<number, VerifiedVerdict[]>();
   for (const v of verdicts) {
-    if ((v.kind === "partial" || v.kind === "contradicts") && v.transcriptQuote?.unit != null && v.noteQuote?.unit != null) {
-      flagged.add(pair(v));
+    const line = v.noteQuote?.unit;
+    if (line != null) byLine.set(line, [...(byLine.get(line) ?? []), v]);
+  }
+
+  const redundant = new Set<VerifiedVerdict>();
+  for (const group of byLine.values()) {
+    const kinds = new Set(group.map((v) => v.kind));
+    if (kinds.size < 2) continue;
+    const addressed = kinds.has("partial") || kinds.has("contradicts");
+    for (const v of group) {
+      if (v.kind === "covered" || (v.kind === "missing" && addressed)) redundant.add(v);
     }
   }
-  if (flagged.size === 0) return;
+
   for (let i = verdicts.length - 1; i >= 0; i--) {
-    const v = verdicts[i]!;
-    if (v.kind === "covered" && flagged.has(pair(v))) {
-      verdicts.splice(i, 1);
-      dropped.push({ concept: v.concept, originalKind: "covered", reason: "superseded_by_flag" });
-    }
+    const verdict = verdicts[i]!;
+    if (!redundant.has(verdict)) continue;
+    verdicts.splice(i, 1);
+    dropped.push({ concept: verdict.concept, originalKind: verdict.kind, reason: "superseded_by_flag" });
   }
 }
 

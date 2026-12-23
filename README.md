@@ -67,6 +67,20 @@ Topics, recordings and reports live in the browser (IndexedDB). No accounts.
 An explanation is sent to the server only when you ask for a check, and the
 server keeps nothing.
 
+## What one check covers
+
+- **Notes: up to 30 numbered lines**, about one lecture topic. A line is one
+  sentence or bullet. The grader answers with one verdict per line, at about
+  105 output tokens and 1.5 seconds each, so more lines would mean a wait the
+  request cannot survive. Longer notes are refused with that reason, in the
+  form and again on the server, rather than graded halfway without saying so.
+- Explanation: 20 to 12,000 characters; up to 3 minutes of speech.
+- **One verdict per notes line.** A line is `covered`, `partial`, `contradicts`
+  or `missing`, never two at once. Several `contradicts` on one line are
+  allowed when several things said about it are wrong. If the grader sends
+  verdicts that disagree about a line, the student is shown the flag, not the
+  reassurance.
+
 ## Checks
 
 ```bash
@@ -74,6 +88,14 @@ npm test          # unit and component tests
 npx tsc --noEmit  # types
 npx eslint        # lint
 npm run build     # production build
+```
+
+To see what the real grader makes of one explanation, through the app's own
+pipeline and with the settings in `.env.local`:
+
+```bash
+npm run real-check -- seed-photosynthesis sample --runs 3
+npm run real-check -- --notes my-notes.txt my-explanation.txt --json out.json
 ```
 
 ## Layout

@@ -29,7 +29,7 @@ const card = (name: string) => screen.getByRole("heading", { name, level: 3 }).c
 describe("ReportView", () => {
   it("summarises covered and flagged counts", () => {
     renderReport();
-    expect(screen.getByText(/You covered/)).toHaveTextContent("You covered 5 ideas and have 4 to review.");
+    expect(screen.getByText(/You covered/)).toHaveTextContent("You covered 4 ideas and have 4 to review.");
     expect(screen.getByText(/Checked by built-in demo grader/)).toBeInTheDocument();
   });
 
@@ -38,9 +38,9 @@ describe("ReportView", () => {
     const chips = screen
       .getAllByRole("article")
       .map((article) => article.querySelector("span")?.textContent?.trim());
-    expect(chips.slice(0, 4)).toEqual(["Contradicts your notes", "Not mentioned", "Not mentioned", "Not mentioned"]);
-    // the three "not mentioned" ideas keep the order the grader gave them
-    expect(screen.getAllByText("Not mentioned")).toHaveLength(3);
+    expect(chips.slice(0, 4)).toEqual(["Contradicts your notes", "Partly there", "Not mentioned", "Not mentioned"]);
+    // the two "not mentioned" ideas keep the order the grader gave them
+    expect(screen.getAllByText("Not mentioned")).toHaveLength(2);
     expect(screen.getByText("Where photosynthesis happens")).toBeInTheDocument();
   });
 
@@ -69,14 +69,23 @@ describe("ReportView", () => {
     expect(missing).toHaveTextContent("Whole line quoted.");
   });
 
+  it("shows a partly addressed line as what was said beside what the notes add", () => {
+    renderReport();
+    const partial = card("The light-dependent reactions");
+    expect(partial).toHaveTextContent("oxygen is given off");
+    expect(partial).toHaveTextContent("Light-dependent reactions");
+    expect(within(partial).getAllByRole("mark")).toHaveLength(2);
+    expect(partial).toHaveTextContent("You addressed this but left something out.");
+  });
+
   it("keeps the covered ideas collapsed when there are flags, open when there are none", () => {
     const { rerender } = renderReport();
-    const group = screen.getByText("5 ideas you've got down").closest("details")!;
+    const group = screen.getByText("4 ideas you've got down").closest("details")!;
     expect(group).not.toHaveAttribute("open");
 
     rerender(<ReportView result={{ ...result, verdicts: result.verdicts.filter((v) => v.kind === "covered") }} disagreements={[]} />);
     expect(screen.getByText(/Nothing to review/)).toBeInTheDocument();
-    expect(screen.getByText("5 ideas you've got down").closest("details")).toHaveAttribute("open");
+    expect(screen.getByText("4 ideas you've got down").closest("details")).toHaveAttribute("open");
   });
 
   it("says how many points were discarded, and why", () => {
@@ -121,8 +130,8 @@ describe("ReportView", () => {
       />,
     );
     expect(within(card("Where photosynthesis happens")).getByRole("button", { name: "Marked as disputed" })).toHaveAttribute("aria-pressed", "true");
-    // nine cards in all (four flags and five covered): one disputed, eight not
-    expect(screen.getAllByRole("button", { name: "I disagree with this" })).toHaveLength(8);
+    // eight cards in all (four flags and four covered): one disputed, seven not
+    expect(screen.getAllByRole("button", { name: "I disagree with this" })).toHaveLength(7);
   });
 
   it("offers no dispute button when the parent passes no handler", () => {

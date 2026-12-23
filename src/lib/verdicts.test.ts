@@ -222,6 +222,52 @@ describe("batch behaviour", () => {
     expect(res.verdicts).toHaveLength(2);
   });
 
+  it("on one notes line, keeps the flag and drops the reassurance when the grader sends both", () => {
+    // Seen from the live grader: the light-reactions line came back "missing" and
+    // "covered" at once, the latter for the one thing in it the student had said.
+    const LINE = "Light-dependent reactions occur in thylakoid membranes";
+    const said = "Oxygen is released as a by-product";
+    const res = verifyVerdicts(
+      [
+        good({ concept: "oxygen", transcriptQuote: said, transcriptUnit: 2, noteQuote: LINE, noteUnit: 4 }),
+        v({ kind: "missing", concept: "light reactions", noteQuote: LINE, noteUnit: 4 }),
+      ],
+      TRANSCRIPT,
+      NOTES,
+    );
+    expect(res.verdicts.map((x) => x.kind)).toEqual(["missing"]);
+    expect(res.dropped).toEqual([{ concept: "oxygen", originalKind: "covered", reason: "superseded_by_flag" }]);
+
+    // With a transcript line cited against it, the line is not "missing" any more.
+    const addressed = verifyVerdicts(
+      [
+        v({ kind: "missing", concept: "light reactions", noteQuote: LINE, noteUnit: 4 }),
+        v({ kind: "partial", concept: "atp", transcriptQuote: said, transcriptUnit: 2, noteQuote: LINE, noteUnit: 4 }),
+      ],
+      TRANSCRIPT,
+      NOTES,
+    );
+    expect(addressed.verdicts.map((x) => x.kind)).toEqual(["partial"]);
+    expect(addressed.dropped.map((d) => [d.originalKind, d.reason])).toEqual([["missing", "superseded_by_flag"]]);
+  });
+
+  it("lets one notes line carry several `contradicts`, and keeps a `partial` next to them", () => {
+    const line = (concept: string, kind: RawVerdict["kind"], said: string, unit: number): RawVerdict =>
+      v({ kind, concept, transcriptQuote: said, transcriptUnit: unit, noteQuote: "chloroplasts", noteUnit: 1 });
+    const res = verifyVerdicts(
+      [
+        line("it is in the mitochondria", "contradicts", "mitochondria", 3),
+        line("it is in the nucleus", "contradicts", "Oxygen is released", 2),
+        line("left out the mesophyll", "partial", "captures sunlight", 1),
+        v({ kind: "missing", concept: "location", noteQuote: "chloroplasts", noteUnit: 1 }),
+      ],
+      TRANSCRIPT,
+      NOTES,
+    );
+    expect(res.verdicts.map((x) => x.kind)).toEqual(["contradicts", "contradicts", "partial"]);
+    expect(res.dropped).toEqual([{ concept: "location", originalKind: "missing", reason: "superseded_by_flag" }]);
+  });
+
   it("upholds the invariant: every surviving verdict has every citation its kind requires", () => {
     const raws: RawVerdict[] = [
       v({ kind: "missing", concept: "inputs", noteQuote: "Inputs: CO2 + H2O; outputs: glucose + O2", noteUnit: 3 }),

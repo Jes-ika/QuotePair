@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 import { deleteTopic, getTopic, listSessions, saveTopic } from "@/lib/db";
 import { LIMITS } from "@/lib/limits";
-import { countWords } from "@/lib/segment";
+import { countWords, segmentText } from "@/lib/segment";
 import type { Session, Topic } from "@/lib/types";
 import { errorMessage, formatDate, useLoaded } from "@/lib/use-loaded";
 import { countsOf } from "@/lib/verdict-copy";
@@ -70,6 +70,9 @@ export function TopicView({ topicId }: { topicId: string }) {
   }
 
   const checked = sessions.filter((session) => session.analysis);
+  // The same count the server makes before a check, so edited notes can never outgrow one.
+  const draftLines = segmentText(draft).length;
+  const draftTooLong = draftLines > LIMITS.notesMaxLines;
 
   return (
     <div>
@@ -120,8 +123,13 @@ export function TopicView({ topicId }: { topicId: string }) {
               rows={16}
               className="w-full resize-y rounded-lg border border-line bg-card px-3.5 py-3 font-serif text-base text-ink focus:border-note"
             />
+            {draftTooLong ? (
+              <p className="mt-2 text-sm text-warn">
+                {draftLines} numbered lines: one check covers {LIMITS.notesMaxLines}. Save these notes as two topics.
+              </p>
+            ) : null}
             <div className="mt-3 flex gap-3">
-              <Button onClick={() => void saveNotes(topic)} disabled={draft.trim().length < LIMITS.notesMin}>
+              <Button onClick={() => void saveNotes(topic)} disabled={draft.trim().length < LIMITS.notesMin || draftTooLong}>
                 Save notes
               </Button>
               <Button variant="secondary" onClick={() => setEditing(false)}>
