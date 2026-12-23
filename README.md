@@ -98,13 +98,26 @@ npm run real-check -- seed-photosynthesis sample --runs 3
 npm run real-check -- --notes my-notes.txt my-explanation.txt --json out.json
 ```
 
+## Measure it
+
+`npm run eval -- set-b` grades a labelled, held-out set and prints gap-flag
+precision and recall, every miss and false alarm by line, kind agreement,
+`not_in_notes` precision and recall, and transcript citation correctness, each
+with its raw counts. It refuses to run unless six grading files are
+byte-for-byte equal to their frozen copies at the tag `prompt-freeze`, and
+unless every label is signed by the person who checked it.
+`docs/labeling-protocol.md` is the rulebook; `eval/README.md` is the workflow.
+
 ## Layout
 
 - `src/lib/segment.ts` splits text into the numbered lines
-- `src/lib/prompts.ts` every word the grader is told (the file that gets frozen)
+- `src/lib/prompts.ts` every word the grader is told
 - `src/lib/anchors.ts` turns the grader's line references into quotes
 - `src/lib/verdicts.ts` the verdict rules: which citations each kind needs
 - `src/lib/analyze.ts` the pipeline: split, ask, resolve, verify, one repair
+- (those four, with `limits.ts`, are the files frozen at `prompt-freeze`)
+- `src/lib/score.ts` the evaluation numbers, as plain arithmetic over lines
 - `src/app/api/` three routes: config, analyze, transcribe
 - `src/components/` the screens; `ReportView` is the paired-quote report
+- `tools/` run the real grader on one explanation; import and score labelled sets
 - `docs/` prior art, labelling protocol, pilot plan

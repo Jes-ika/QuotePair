@@ -64,6 +64,17 @@ been checked in the app, it belongs to Set A.
 6. First 10 labels get a second reader. Disagreements are discussed and the
    resolution noted in the label file. The second reader's independent count
    is reported as inter-rater agreement.
+7. **A label counts only when a person has checked every line.** A model may
+   help draft a label, and the file must then say so (`"draftedBy": "ai"`),
+   but the builder reads each line against the numbered text before signing
+   it (`"verifiedBy"`). The held-out tool refuses any label nobody has signed.
+   Write-ups say "labels drafted with AI help and verified by the builder"
+   where that is what happened, never "hand-labelled" alone.
+8. **A line is addressed when the student states at least one thing that
+   line states**, even in other words ("it gives off oxygen" addresses a line
+   that ends "releasing O2"). Addressed but incomplete is `partial`; only a
+   line nothing of which was stated is `missing`. Every item of a list in the
+   notes line has to be said for the line to be `covered`.
 
 ## Label file
 
@@ -72,8 +83,11 @@ been checked in the app, it belongs to Set A.
 ```json
 {
   "id": "b03",
+  "title": "Paging and segmentation",
   "labeledAt": "2027-01-09T18:40:00+05:30",
   "labeler": "JT",
+  "draftedBy": "human",
+  "verifiedBy": "JT",
   "secondReader": null,
   "notes": [
     { "n": 2, "status": "covered", "t": [3] },
@@ -87,16 +101,30 @@ been checked in the app, it belongs to Set A.
 alongside `transcript.txt` and `notes.txt`. Labels are committed before the
 frozen run; commit order is the audit trail.
 
+## From a check in the app to a labelled example
+
+The app stores everything in the browser, so a check leaves it only through
+**Export this check** on the saved check. `npm run eval-import -- set-a <file>`
+copies what was said and the notes and writes an empty label;
+`npm run segment -- <transcript.txt> <notes.txt>` prints the numbered lines to
+label from; `npm run eval -- set-a` scores the set. A check that has already
+been graded can only enter Set A. `eval/README.md` has the details.
+
 ## Freeze discipline
 
-- Prompts live in `src/lib/prompts.ts`; line splitting in `src/lib/segment.ts`;
-  citation resolution in `src/lib/anchors.ts`; verdict rules in
-  `src/lib/verdicts.ts`. A change to any of the four changes predictions.
+- Six files decide what the grader predicts: the words it is told
+  (`src/lib/prompts.ts`), how text is split into lines (`segment.ts`), how its
+  line references become quotes (`anchors.ts`), which verdicts survive
+  (`verdicts.ts`), the pipeline around them (`analyze.ts`: repair, settle
+  order, reply budget) and the limits (`limits.ts`). A change to any of the
+  six changes predictions.
 - On Jan 10, after tuning on Set A only: `git tag prompt-freeze` and copy
-  those four files verbatim into `eval/frozen-prompts/`.
-- `tools/eval.ts` runs ONLY from `eval/frozen-prompts/` and records the tag's
-  commit hash in its results file.
-- Set B labels are committed before the frozen run.
+  those six files verbatim into `eval/frozen-prompts/`.
+- `npm run eval -- set-b` refuses to run unless the tag exists and the six
+  source files are byte-for-byte equal to their frozen copies. It records the
+  commit, the model name and the reasoning effort in its results file.
+- Set B labels are committed before the frozen run, each signed in
+  `verifiedBy`.
 
 ## Scoring (fixed now, before any run)
 

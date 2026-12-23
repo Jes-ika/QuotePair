@@ -11,7 +11,9 @@
     "test:watch": "vitest",
     "segment": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/segment.mts",
     "fake-stt": "node tools/fake-stt.mjs",
-    "real-check": "tsx tools/real-check.ts"
+    "real-check": "tsx tools/real-check.ts",
+    "eval": "tsx tools/eval.ts",
+    "eval-import": "tsx tools/eval-import.ts"
   },
   "dependencies": {
     "idb": "^8.0.4",
