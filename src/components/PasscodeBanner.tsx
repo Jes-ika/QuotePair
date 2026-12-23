@@ -18,12 +18,15 @@ import { Button } from "./ui";
 export function PasscodeBanner() {
   const load = useCallback(() => loadConfig(), []);
   const config = useLoaded(load);
-  const [value, setValue] = useState(() => getPasscode() ?? "");
+  /** The empty string until a passcode has been saved in this browser. */
+  const [saved, setSaved] = useState(() => getPasscode() ?? "");
+  const [value, setValue] = useState("");
   const [rejected, setRejected] = useState(false);
 
   useEffect(() => {
     const onRejected = () => {
       setPasscode("");
+      setSaved("");
       setValue("");
       setRejected(true);
     };
@@ -33,9 +36,7 @@ export function PasscodeBanner() {
 
   // Until the config has loaded in the browser there is nothing to show, so
   // the server-rendered page and the first client render agree.
-  if (config.status !== "ready" || !config.data.passcodeRequired) return null;
-  const saved = getPasscode();
-  if (saved && !rejected) return null;
+  if (config.status !== "ready" || !config.data.passcodeRequired || saved) return null;
 
   return (
     <div className="border-b border-line bg-warn-soft">
@@ -43,7 +44,11 @@ export function PasscodeBanner() {
         className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 px-4 py-3 text-sm text-warn"
         onSubmit={(event) => {
           event.preventDefault();
-          setPasscode(value.trim());
+          const passcode = value.trim();
+          if (!passcode) return;
+          setPasscode(passcode);
+          setSaved(passcode);
+          setValue("");
           setRejected(false);
         }}
       >

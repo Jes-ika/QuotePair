@@ -86,7 +86,7 @@ export function HomeView() {
             <div key={topic.id} className="group relative rounded-xl border border-line bg-card p-4 transition-colors hover:border-ink-faint">
               <Link href={`/t/${topic.id}`} className="block no-underline">
                 <h2 className="pr-10 font-serif text-lg text-ink">{topic.title}</h2>
-                <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-ink-soft">{snippet(topic.notes)}</p>
+                <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-ink-soft">{snippet(topic)}</p>
               </Link>
               <p className="tnum mt-3 text-xs text-ink-faint">
                 {countWords(topic.notes)} words of notes · {checks.get(topic.id) ?? 0}{" "}
@@ -150,7 +150,10 @@ const STEPS = [
   },
 ];
 
-const snippet = (notes: string): string => {
-  const flat = notes.replace(/\s+/g, " ").trim();
+/** The start of the notes, minus a first line that just repeats the title and any list markers. */
+const snippet = (topic: Topic): string => {
+  const lines = topic.notes.trim().split(/\r?\n/);
+  if (lines.length > 1 && lines[0]!.trim().toLowerCase() === topic.title.trim().toLowerCase()) lines.shift();
+  const flat = lines.map((line) => line.replace(/^\s*(?:[-*•·]|\d+[.)])\s+/, "")).join(" ").replace(/\s+/g, " ").trim();
   return flat.length > 140 ? `${flat.slice(0, 140).trimEnd()}…` : flat;
 };

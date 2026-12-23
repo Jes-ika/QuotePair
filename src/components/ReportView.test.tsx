@@ -1,0 +1,132 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { analyzeExplanation } from "@/lib/analyze";
+import { MockChatModel } from "@/lib/mock-model";
+import { SAMPLE_TRANSCRIPT, SEED_TOPICS } from "@/lib/seed-topics";
+import type { AnalysisResult } from "@/lib/types";
+import { ReportView } from "./ReportView";
+
+// The report is tested against real pipeline output: the mock grader's
+// analysis of the sample explanation, run through the same verification the
+// app performs, so the quotes and line numbers here are the genuine article.
+let result: AnalysisResult;
+
+beforeAll(async () => {
+  result = await analyzeExplanation(
+    { topicTitle: "Photosynthesis", transcript: SAMPLE_TRANSCRIPT, notes: SEED_TOPICS[0]!.notes },
+    new MockChatModel(),
+  );
+});
+
+afterEach(cleanup);
+
+const renderReport = (over: Partial<Parameters<typeof ReportView>[0]> = {}) =>
+  render(<ReportView result={result} disagreements={[]} {...over} />);
+
+const card = (name: string) => screen.getByRole("heading", { name, level: 3 }).closest("article") as HTMLElement;
+
+describe("ReportView", () => {
+  it("summarises covered and flagged counts", () => {
+    renderReport();
+    expect(screen.getByText(/You covered/)).toHaveTextContent("You covered 5 ideas and have 4 to review.");
+    expect(screen.getByText(/Checked by built-in demo grader/)).toBeInTheDocument();
+  });
+
+  it("shows the flags first, most urgent kind first", () => {
+    renderReport();
+    const chips = screen
+      .getAllByRole("article")
+      .map((article) => article.querySelector("span")?.textContent?.trim());
+    expect(chips.slice(0, 4)).toEqual(["Contradicts your notes", "Not mentioned", "Not mentioned", "Not mentioned"]);
+    // the three "not mentioned" ideas keep the order the grader gave them
+    expect(screen.getAllByText("Not mentioned")).toHaveLength(3);
+    expect(screen.getByText("Where photosynthesis happens")).toBeInTheDocument();
+  });
+
+  it("pairs what the student said with the line of notes that contradicts it", () => {
+    renderReport();
+    const contradicts = card("Where photosynthesis happens");
+    expect(within(contradicts).getByText("You said")).toBeInTheDocument();
+    expect(within(contradicts).getByText("Your notes say")).toBeInTheDocument();
+
+    const marks = within(contradicts).getAllByRole("mark").map((mark) => mark.textContent);
+    expect(marks).toEqual(["mitochondria", "chloroplasts"]);
+    expect(contradicts).toHaveTextContent("I'm pretty sure all of this happens inside the");
+    expect(contradicts).toHaveTextContent("Occurs in the");
+    expect(within(contradicts).getByRole("button", { name: "line 7" })).toBeInTheDocument();
+    expect(within(contradicts).getByRole("button", { name: "line 2" })).toBeInTheDocument();
+    expect(contradicts).toHaveTextContent("Try again: Which organelle carries out photosynthesis");
+  });
+
+  it("says plainly when an idea was never mentioned, quoting only the notes", () => {
+    renderReport();
+    const missing = card("The Calvin cycle");
+    expect(within(missing).getByText("You didn't mention this.")).toBeInTheDocument();
+    expect(within(missing).queryByRole("mark")).toBeNull(); // the whole line is the quote
+    expect(missing).toHaveTextContent("The Calvin cycle takes place in the stroma");
+    expect(within(missing).getByRole("button", { name: "line 6" })).toBeInTheDocument();
+    expect(missing).toHaveTextContent("Whole line quoted.");
+  });
+
+  it("keeps the covered ideas collapsed when there are flags, open when there are none", () => {
+    const { rerender } = renderReport();
+    const group = screen.getByText("5 ideas you've got down").closest("details")!;
+    expect(group).not.toHaveAttribute("open");
+
+    rerender(<ReportView result={{ ...result, verdicts: result.verdicts.filter((v) => v.kind === "covered") }} disagreements={[]} />);
+    expect(screen.getByText(/Nothing to review/)).toBeInTheDocument();
+    expect(screen.getByText("5 ideas you've got down").closest("details")).toHaveAttribute("open");
+  });
+
+  it("says how many points were discarded, and why", () => {
+    renderReport({
+      result: {
+        ...result,
+        dropped: [
+          { concept: "A", originalKind: "contradicts", reason: "both_quotes_failed" },
+          { concept: "B", originalKind: "missing", reason: "note_quote_failed" },
+        ],
+      },
+    });
+    expect(screen.getByText(/2 suggested points were discarded/)).toHaveTextContent(/line references could not be tied to a real line/);
+  });
+
+  it("jumps to the cited line when a line number is clicked", () => {
+    renderReport();
+    expect(document.getElementById("qp-lines-n")).not.toHaveAttribute("open");
+
+    fireEvent.click(within(card("Where photosynthesis happens")).getByRole("button", { name: "line 2" }));
+
+    expect(document.getElementById("qp-lines-n")).toHaveAttribute("open");
+    expect(document.getElementById("qp-lines-t")).not.toHaveAttribute("open");
+    const line = document.getElementById("qp-line-n-1")!;
+    expect(line).toHaveTextContent("Occurs in the chloroplasts, mainly in the mesophyll cells of the leaf");
+    expect(line.className).toContain("bg-note-soft");
+    expect(document.getElementById("qp-line-n-0")!.className).not.toContain("bg-note-soft");
+  });
+
+  it("reports a disputed verdict through its key and reflects the saved state", () => {
+    const onToggleDisagreement = vi.fn();
+    const { rerender } = render(<ReportView result={result} disagreements={[]} onToggleDisagreement={onToggleDisagreement} />);
+
+    fireEvent.click(within(card("Where photosynthesis happens")).getByRole("button", { name: "I disagree with this" }));
+    expect(onToggleDisagreement).toHaveBeenCalledWith("contradicts:Where photosynthesis happens");
+
+    rerender(
+      <ReportView
+        result={result}
+        disagreements={["contradicts:Where photosynthesis happens"]}
+        onToggleDisagreement={onToggleDisagreement}
+      />,
+    );
+    expect(within(card("Where photosynthesis happens")).getByRole("button", { name: "Marked as disputed" })).toHaveAttribute("aria-pressed", "true");
+    // nine cards in all (four flags and five covered): one disputed, eight not
+    expect(screen.getAllByRole("button", { name: "I disagree with this" })).toHaveLength(8);
+  });
+
+  it("offers no dispute button when the parent passes no handler", () => {
+    renderReport();
+    expect(screen.queryByRole("button", { name: "I disagree with this" })).not.toBeInTheDocument();
+  });
+});

@@ -45,7 +45,7 @@ export function ReportView({ result, disagreements, onToggleDisagreement }: Repo
     requestAnimationFrame(() => {
       document
         .getElementById(lineId(side, unit))
-        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+        ?.scrollIntoView?.({ behavior: "smooth", block: "center" });
     });
   }
 

@@ -17,10 +17,16 @@ sources. QuotePair's claims must be scoped to what is actually ours.
 
 ## Our claims (hedged, scoped)
 
-1. **Paired, machine-verified citations on verdicts.** Every verdict carries a verbatim quote
-   from the student's transcript AND/OR their notes, per verdict type, verified in code as exact
-   substrings. We have not found another study tool that does this; absence in our search is not
-   proof of being first.
+1. **Paired citations that the grader cannot write.** The student's transcript
+   and notes are each split into numbered lines. The grader only points at line
+   numbers (and may add a short phrase from that line to highlight); the quote
+   shown to the student is taken from the student's own text, then re-verified
+   as a substring. Which citations a verdict needs depends on its kind
+   (covered/partial/contradicts need both; missing needs a notes line only;
+   not_in_notes needs a transcript line only). A verdict that cannot supply a
+   required line is discarded, never relabelled. We have not found another
+   study tool that does this; absence in our search is not proof of being
+   first.
 2. **Published, blind-labeled held-out error rate.** Precision/recall of gap flags on 15
    hand-labeled explanations the prompts were never tuned on. Consumer study apps do not
    publish error rates at all.

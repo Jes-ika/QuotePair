@@ -428,10 +428,13 @@ function TalkCapture({
   const recorderRef = useRef<MicRecorder | null>(null);
   const liveRef = useRef<LiveRecognizer | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  /** Bumped whenever an attempt to open the microphone is abandoned. */
+  const attemptRef = useRef(0);
 
   // Release the microphone and any upload if the student leaves mid-recording.
   useEffect(
     () => () => {
+      attemptRef.current += 1;
       if (recorderRef.current?.recording) recorderRef.current.stop().catch(() => undefined);
       liveRef.current?.stop();
       abortRef.current?.abort();
@@ -459,6 +462,7 @@ function TalkCapture({
     const at = Date.now();
     setStartedAt(at);
     setElapsed(0);
+    const attempt = ++attemptRef.current;
 
     if (voice.mode === "browser") {
       const recognizer = new LiveRecognizer(setLive, (message) => {
@@ -473,12 +477,17 @@ function TalkCapture({
 
     setPhase("starting");
     const recorder = new MicRecorder(setLevel, setElapsed, () => void finish());
-    recorderRef.current = recorder;
     try {
       await recorder.start();
+      if (attempt !== attemptRef.current) {
+        // The student gave up waiting for the microphone: release it at once.
+        recorder.stop().catch(() => undefined);
+        return;
+      }
+      recorderRef.current = recorder;
       setPhase("recording");
     } catch (error) {
-      recorderRef.current = null;
+      if (attempt !== attemptRef.current) return;
       setFailure({ error: new ApiRequestError(describeMicError(error), "microphone", 0), service: "speech" });
       setPhase("idle");
     }
@@ -525,6 +534,8 @@ function TalkCapture({
   }
 
   function cancel(): void {
+    // Any microphone request still waiting on permission is now void.
+    attemptRef.current += 1;
     liveRef.current?.stop();
     liveRef.current = null;
     if (recorderRef.current?.recording) {
@@ -597,7 +608,7 @@ function TalkCapture({
             </p>
           ) : null}
 
-          {recording ? (
+          {recording || phase === "starting" ? (
             <Button variant="ghost" className="mt-3" onClick={cancel}>
               Cancel
             </Button>

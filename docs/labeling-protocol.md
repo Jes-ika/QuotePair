@@ -1,45 +1,129 @@
-# Labeling protocol (eval sets A and B)
+# Labelling protocol (eval sets A and B)
 
-Goal: measure how often QuotePair flags the right gap — without contaminating the number.
+Goal: measure how often QuotePair flags the right gap, without contaminating
+the number.
+
+## How a prediction and a label are matched
+
+The app splits the transcript into numbered lines (t1, t2, ...) and the notes
+into numbered lines (n1, n2, ...) with `src/lib/segment.ts`. The grader points
+at those line numbers. So labels are written on the **same numbered lines**,
+and matching is exact line equality, with no judgement call at scoring time.
+
+| App verdict            | Label it corresponds to                                   |
+| ---------------------- | --------------------------------------------------------- |
+| `covered` / `partial` / `contradicts` | notes line n: status covered / partial / contradicted, addressed by transcript line(s) t |
+| `missing`              | notes line n: status missing                              |
+| `not_in_notes`         | transcript line t: a checkable claim the notes don't cover |
 
 ## Sets
 
-- **Set A — development, 20 explanations.** Prompt tuning happens ONLY here.
-- **Set B — held-out, 15 explanations.** Prompts are frozen before Set B is ever run. The
-  reported accuracy figure comes from Set B alone.
+- **Set A: development, 20 explanations.** Prompt tuning happens ONLY here.
+- **Set B: held-out, 15 explanations.** The prompts and the segmenter are
+  frozen before Set B is ever run. The reported accuracy comes from Set B
+  alone.
+
+An explanation can enter Set B only if **no model output has ever been
+generated for it**. In practice: record it, get the transcript, and stop at
+the transcript review screen without pressing "Check". If an explanation has
+been checked in the app, it belongs to Set A.
 
 ## Where explanations come from
 
-- 8 pilot participants x 2 topics = 16 recordings (Jan 4-5)
-- ~10 self-recorded explanations (Dec 30 - Jan 3)
-- ~9 recruited extras (Jan 6-10)
+- Pilot sessions (Jan 4-5): participants' explanations. These are checked in
+  the app during the pilot, so they are Set A.
+- Self-recorded and recruited explanations for Set B (Jan 6-10): recorded,
+  transcribed, copied, and not checked.
 
-Explanations entering Set B must be recorded fresh (not reuse of Set A material, not retakes
-of the same person-topic).
+## Labelling rules
 
-## Labeling rules
+1. **Label before seeing the model's output for that explanation.** The
+   labeler works from the numbered transcript and the numbered notes only.
+   `tools/segment.mts` prints both with their line numbers.
+2. **Walk the notes line by line.** For every notes line that states an idea
+   (skip headings and titles), record one status:
+   - `covered`: the student states the idea.
+   - `partial`: the student addresses it but leaves out something that line
+     states.
+   - `contradicted`: something the student said conflicts with it.
+   - `missing`: the student never addresses it.
+   For covered, partial and contradicted, list the transcript line number(s)
+   that address it.
+3. **Walk the transcript line by line.** Record a transcript line as a
+   `not_in_notes` claim only if it asserts a specific, checkable fact that no
+   notes line supports or contradicts.
+4. Small wording differences and simplifications are `covered`. A line is
+   `partial` only if a concrete piece of the notes line is absent.
+5. Fillers, false starts and self-corrections are ignored: label what the
+   student settled on.
+6. First 10 labels get a second reader. Disagreements are discussed and the
+   resolution noted in the label file. The second reader's independent count
+   is reported as inter-rater agreement.
 
-1. **Label before seeing the model's output for that explanation.** Ground truth is written
-   from the notes + transcript alone. If a model output has already been generated for an
-   explanation, it cannot enter Set B.
-2. A label is the list of true gaps: sub-concepts the notes cover that the explanation missed
-   (missing), and statements that conflict with the notes (contradicts). Phrasing that the
-   notes neither support nor contradict is labeled not_in_notes only if it asserts something
-   checkable.
-3. Label format: `eval/set-X/<id>/label.json` — `{gaps: [{kind, note_quote, expected}]}`,
-   committed with a timestamp before any model run on that set.
-4. Optional second pass by a different reader for the first 10 labels; disagreements resolved
-   by discussion and documented.
+## Label file
+
+`eval/set-X/<id>/label.json`:
+
+```json
+{
+  "id": "b03",
+  "labeledAt": "2027-01-09T18:40:00+05:30",
+  "labeler": "JT",
+  "secondReader": null,
+  "notes": [
+    { "n": 2, "status": "covered", "t": [3] },
+    { "n": 5, "status": "missing" },
+    { "n": 7, "status": "contradicted", "t": [9] }
+  ],
+  "claims": [{ "t": 11 }]
+}
+```
+
+alongside `transcript.txt` and `notes.txt`. Labels are committed before the
+frozen run; commit order is the audit trail.
 
 ## Freeze discipline
 
-- Prompts live in `lib/prompts.ts`. On Jan 10, after tuning on Set A only: `git tag
-  prompt-freeze` and copy the prompt files verbatim into `eval/frozen-prompts/`.
-- `tools/eval.ts` runs ONLY from `eval/frozen-prompts/`. Results file records the tag hash.
-- Set B labels are committed before the frozen run; commit order is the audit trail.
+- Prompts live in `src/lib/prompts.ts`; line splitting in `src/lib/segment.ts`;
+  citation resolution in `src/lib/anchors.ts`; verdict rules in
+  `src/lib/verdicts.ts`. A change to any of the four changes predictions.
+- On Jan 10, after tuning on Set A only: `git tag prompt-freeze` and copy
+  those four files verbatim into `eval/frozen-prompts/`.
+- `tools/eval.ts` runs ONLY from `eval/frozen-prompts/` and records the tag's
+  commit hash in its results file.
+- Set B labels are committed before the frozen run.
 
-## Reporting
+## Scoring (fixed now, before any run)
 
-Report on Set B: precision and recall of gap flags, count of misses (unflagged true gaps),
-count of fabricated flags (flagged gaps not in labels). Set A numbers may appear only if
-labeled "development set". No aggregate claims beyond these counts.
+A **gap** on a notes line is a label of partial, missing or contradicted. The
+app **flags** a notes line if any partial, missing or contradicts verdict
+cites it.
+
+Reported on Set B, with raw counts next to every percentage:
+
+1. **Gap flags: precision and recall** over notes lines.
+   Precision = flagged lines that are true gaps / all flagged lines.
+   Recall = true gaps that were flagged / all true gaps.
+2. **Misses** (true gaps with no flag) and **false alarms** (flags on lines
+   that are not gaps), each listed by id so they can be inspected.
+3. **Kind agreement**: among correctly located flags, the share whose kind
+   matches the label exactly. A `missing` flag on a `contradicted` line is
+   located right and typed wrong.
+4. **`not_in_notes` claims: precision and recall** over transcript lines.
+5. **Citation correctness**: among correctly located flags that carry a
+   transcript line, the share whose transcript line is one the labeler listed
+   (exact), and the share within one line (lenient). Both are reported; exact
+   is the headline.
+6. **Repairs and discards**: how often the grader's reply needed the repair
+   call, and how many verdicts were discarded for unverifiable citations.
+
+A notes line that is `covered` in the label and that the app flags counts as a
+false alarm. A notes line the labeler skipped (a title) is never scored.
+
+## Reporting rules
+
+- Set A numbers may appear only labelled "development set".
+- No significance tests and no confidence intervals at this size; say "small
+  pilot" and give the counts.
+- Every number in the README, the Devpost write-up and the video must match
+  the results file in the repo.

@@ -20,9 +20,15 @@ export const maxDuration = 60;
 const MAX_BODY_BYTES = 300_000; // ~120k characters at worst, twice the transcript cap
 
 const requestSchema = z.object({
-  topicTitle: z.string().trim().max(LIMITS.titleMax).optional(),
-  transcript: z.string().min(LIMITS.transcriptMin).max(LIMITS.transcriptMax),
-  notes: z.string().min(LIMITS.notesMin).max(LIMITS.notesMax),
+  topicTitle: z.string().trim().max(LIMITS.titleMax, "The topic title is too long.").optional(),
+  transcript: z
+    .string()
+    .min(LIMITS.transcriptMin, `The explanation must be at least ${LIMITS.transcriptMin} characters.`)
+    .max(LIMITS.transcriptMax, `The explanation must be at most ${LIMITS.transcriptMax.toLocaleString("en-US")} characters.`),
+  notes: z
+    .string()
+    .min(LIMITS.notesMin, `The notes must be at least ${LIMITS.notesMin} characters.`)
+    .max(LIMITS.notesMax, `The notes must be at most ${LIMITS.notesMax.toLocaleString("en-US")} characters.`),
 });
 
 const describe = (error: z.ZodError): string =>

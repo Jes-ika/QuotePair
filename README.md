@@ -1,25 +1,82 @@
 # QuotePair
 
-An explanation-checker for exam prep. You upload your course notes, explain the topic out
-loud, and every verdict comes with a **paired citation**: a verbatim quote of what you said
-next to the verbatim note line it rests on — both verified in code as exact substrings of
-their sources. The app's gap-flagging accuracy is measured on a blind-labeled held-out set
-and published, misses included.
+Explain a topic out loud, from memory. QuotePair shows each point you made
+beside the line of **your own notes** that backs it up or contradicts it.
 
-Status: building (Cosmo Hacks 2026, Dec 19 2026 - Jan 18 2027). Docs in `docs/`.
+The grader never writes quotes. Your transcript and your notes are each split
+into numbered lines, the grader points at lines, and the quote you see is
+copied from your own text. A point that can't be tied to a real line is thrown
+away, and the report says how many were.
 
-## Stack
+Built for [Cosmo Hacks 2026](https://cosmohacks.devpost.com/) (theme: Tech for
+Student & Community Life). Status: core loop working; accuracy measurement and
+pilot in progress. See `docs/`.
 
-Next.js (App Router) + TypeScript + Tailwind, IndexedDB (local-first, no accounts), GLM via
-OpenAI-compatible endpoint, vitest.
-
-## Run
+## Run it
 
 ```bash
 npm install
-cp .env.example .env.local   # add your LLM key
-npm run dev
+cp .env.example .env.local      # then add your key
+npm run dev                     # http://localhost:3000
 ```
 
-Detailed setup, features, AI-use disclosure, and measured accuracy land here before the
-submission deadline.
+Open `http://localhost:3000`, not `127.0.0.1`: in dev mode Next.js treats the
+two as different origins and will not load its scripts on the latter.
+
+All settings use the `QP_` prefix and live in `.env.local`:
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `QP_LLM_API_KEY` | Key for the grader (any OpenAI-compatible chat endpoint) | none |
+| `QP_LLM_BASE_URL` | Chat endpoint | `https://api.z.ai/api/paas/v4` |
+| `QP_LLM_MODEL` | Model | `glm-5.3-flash` |
+| `QP_LLM_REASONING_EFFORT` | How long the model thinks | `low` |
+| `QP_STT_PROVIDER` | `glm` (glm-asr, 30 s clips), `openai` (any OpenAI-compatible transcription), or `browser` | `glm` |
+| `QP_STT_API_KEY` | Speech key; falls back to `QP_LLM_API_KEY` | |
+| `QP_RATE_LIMIT_ANALYZE` / `QP_RATE_LIMIT_TRANSCRIBE` | Requests per client per window | 12 / 40 |
+| `QP_RATE_LIMIT_WINDOW_MIN` | Window length in minutes | 10 |
+| `QP_DEMO_PASSCODE` | If set, the app asks for this once | none |
+
+The prefix matters: other tools export names like `LLM_API_KEY` into the
+shell, and QuotePair must never pick those up. A test pins this.
+
+### Without a key
+
+`QP_LLM_MODEL=mock` uses a built-in stand-in grader that only knows the sample
+photosynthesis explanation. Good for seeing the interface; it is not the
+product.
+
+`node tools/fake-stt.mjs` is a stand-in speech service for trying the voice
+path without a speech key. It does not listen to the audio; it answers with
+the next line of a canned transcript. Point the app at it with
+`QP_STT_PROVIDER=openai`, `QP_STT_BASE_URL=http://127.0.0.1:3199`, and any
+`QP_STT_API_KEY`.
+
+Without any speech key the app uses the browser's own speech recognition
+(Chrome, Edge, Safari), and typing always works.
+
+## What stays where
+
+Topics, recordings and reports live in the browser (IndexedDB). No accounts.
+An explanation is sent to the server only when you ask for a check, and the
+server keeps nothing.
+
+## Checks
+
+```bash
+npm test          # unit and component tests
+npx tsc --noEmit  # types
+npx eslint        # lint
+npm run build     # production build
+```
+
+## Layout
+
+- `src/lib/segment.ts` splits text into the numbered lines
+- `src/lib/prompts.ts` every word the grader is told (the file that gets frozen)
+- `src/lib/anchors.ts` turns the grader's line references into quotes
+- `src/lib/verdicts.ts` the verdict rules: which citations each kind needs
+- `src/lib/analyze.ts` the pipeline: split, ask, resolve, verify, one repair
+- `src/app/api/` three routes: config, analyze, transcribe
+- `src/components/` the screens; `ReportView` is the paired-quote report
+- `docs/` prior art, labelling protocol, pilot plan
