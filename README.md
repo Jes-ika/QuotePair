@@ -125,3 +125,13 @@ unless every label is signed by the person who checked it.
 - `src/components/` the screens; `ReportView` is the paired-quote report
 - `tools/` run the real grader on one explanation; import and score labelled sets
 - `docs/` prior art, labelling protocol, pilot plan
+
+## Troubleshooting
+
+**Every `/t/…` page shows `WorkerExitError: Next.js static paths worker exited
+with code: 3221225794` in dev, while `/` and `/new` still work.** In dev mode
+each load of a dynamic route starts a fresh helper process and discards it;
+this error is Windows failing to start that process (`0xC0000142`). It was seen
+once after the dev server's process tree had been disturbed, and the exact
+trigger is not known. Restart `npm run dev`; a fresh server is unaffected.
+Production never starts that helper, so it cannot happen on the deployed site.
