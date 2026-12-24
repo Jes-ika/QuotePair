@@ -4,13 +4,18 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { newId, saveTopic } from "@/lib/db";
 import { LIMITS } from "@/lib/limits";
+import { extractPdfText } from "@/lib/pdf";
 import { countWords, segmentText } from "@/lib/segment";
 import type { Topic } from "@/lib/types";
 import { errorMessage } from "@/lib/use-loaded";
 import { Button, ButtonLink, Callout, PageTitle } from "./ui";
 
-const ACCEPTED = ".txt,.md,.markdown,text/plain,text/markdown";
+const ACCEPTED = ".txt,.md,.markdown,.pdf,text/plain,text/markdown,application/pdf";
 const MAX_FILE_BYTES = 400_000;
+/** A PDF is mostly fonts and layout, so it is allowed to be far larger than the text it holds. */
+const MAX_PDF_BYTES = 30_000_000;
+
+const isPdf = (file: File): boolean => file.type === "application/pdf" || /\.pdf$/i.test(file.name);
 
 export function NewTopicView() {
   const router = useRouter();
@@ -18,6 +23,7 @@ export function NewTopicView() {
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [reading, setReading] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const words = countWords(notes);
@@ -50,15 +56,24 @@ export function NewTopicView() {
   async function readFile(file: File | undefined): Promise<void> {
     if (!file) return;
     setError(null);
+    setReading(isPdf(file) ? "Reading the PDF…" : null);
     try {
-      if (file.size > MAX_FILE_BYTES) {
-        throw new Error("That file is too large. Notes can be at most 60,000 characters.");
+      if (file.size > (isPdf(file) ? MAX_PDF_BYTES : MAX_FILE_BYTES)) {
+        throw new Error(isPdf(file) ? "That PDF is too large (over 30 MB)." : "That file is too large. Notes can be at most 60,000 characters.");
       }
-      const text = (await file.text()).slice(0, LIMITS.notesMax);
-      setNotes(text);
+      // The file is read here in the tab; it is not sent anywhere.
+      const text = isPdf(file) ? (await extractPdfText(await file.arrayBuffer())).lines.join("\n") : (await file.text()).slice(0, LIMITS.notesMax);
+      if (!text.trim()) {
+        throw new Error(
+          "That PDF has no text to read. It is probably scanned pages or photos, which can't be read yet. Paste or type the notes instead.",
+        );
+      }
+      setNotes(text.slice(0, LIMITS.notesMax));
       if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, ""));
     } catch (error) {
-      setError(errorMessage(error));
+      setError(isPdf(file) ? `That PDF couldn't be read. ${errorMessage(error)}` : errorMessage(error));
+    } finally {
+      setReading(null);
     }
   }
 
@@ -67,7 +82,8 @@ export function NewTopicView() {
       <PageTitle eyebrow="New topic" title="Add the notes you actually study from">
         <p className="text-sm leading-relaxed text-ink-soft">
           Your explanation is checked against these notes and nothing else, so paste the version you will be examined
-          on. Plain text or a .txt / .md file.
+          on. Plain text, a .txt / .md file, or a PDF with selectable text. Files are read in this tab and not sent
+          anywhere.
         </p>
       </PageTitle>
 
@@ -105,10 +121,11 @@ export function NewTopicView() {
             </span>
             <button
               type="button"
+              disabled={reading !== null}
               onClick={() => fileInput.current?.click()}
-              className="cursor-pointer rounded-md border border-line px-2.5 py-1 text-ink-soft transition-colors hover:border-ink-faint hover:text-ink"
+              className="cursor-pointer rounded-md border border-line px-2.5 py-1 text-ink-soft transition-colors hover:border-ink-faint hover:text-ink disabled:cursor-wait disabled:opacity-60"
             >
-              Load a file
+              {reading ?? "Load a file"}
             </button>
             <input
               ref={fileInput}

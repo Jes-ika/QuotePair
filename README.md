@@ -69,6 +69,10 @@ server keeps nothing.
 
 ## What one check covers
 
+- **Notes:** plain text, a `.txt` / `.md` file, or a PDF with selectable text. A
+  PDF is read in the browser by pdf.js, which is loaded only when a PDF is
+  opened; the file is not uploaded. Scanned pages and photos have no text to
+  read, and the form says so instead of guessing.
 - **Notes: up to 30 numbered lines**, about one lecture topic. A line is one
   sentence or bullet. The grader answers with one verdict per line, at about
   105 output tokens and 1.5 seconds each, so more lines would mean a wait the
