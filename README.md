@@ -47,10 +47,14 @@ photosynthesis explanation. Good for seeing the interface; it is not the
 product.
 
 `node tools/fake-stt.mjs` is a stand-in speech service for trying the voice
-path without a speech key. It does not listen to the audio; it answers with
+path without a speech key. It doesn't listen to the audio; it answers with
 the next line of a canned transcript. Point the app at it with
 `QP_STT_PROVIDER=openai`, `QP_STT_BASE_URL=http://127.0.0.1:3199`, and any
 `QP_STT_API_KEY`.
+
+`/demo` shows one whole check with no key: the same pipeline runs in the
+browser against a stand-in grader that only knows the sample topic, and
+nothing is sent anywhere.
 
 Without any speech key the app uses the browser's own speech recognition
 (Chrome, Edge, Safari), and typing always works.
@@ -84,6 +88,12 @@ server keeps nothing.
   allowed when several things said about it are wrong. If the grader sends
   verdicts that disagree about a line, the student is shown the flag, not the
   reassurance.
+
+After a check the topic is scheduled like a Leitner card: a clean check moves
+the next one further out (1, 2, 4, 8, 16 days), any flag brings it back to
+tomorrow, and the home page lists what is due. Once two checks have been made
+against the same notes, the topic page shows each notes line's verdicts across
+checks — what got fixed and what slipped.
 
 ## Checks
 
@@ -121,6 +131,8 @@ unless every label is signed by the person who checked it.
 - `src/lib/analyze.ts` the pipeline: split, ask, resolve, verify, one repair
 - (those four, with `limits.ts`, are the files frozen at `prompt-freeze`)
 - `src/lib/score.ts` the evaluation numbers, as plain arithmetic over lines
+- `src/lib/scheduler.ts` when to explain a topic again
+- `src/lib/progress.ts` a topic's notes lines across its checks
 - `src/app/api/` three routes: config, analyze, transcribe
 - `src/components/` the screens; `ReportView` is the paired-quote report
 - `tools/` run the real grader on one explanation; import and score labelled sets

@@ -8,16 +8,18 @@ import { ApiRequestError } from "@/lib/api";
 import { MAX_RECORDING_MS } from "@/lib/audio";
 import { checkExplanation } from "@/lib/check";
 import { loadConfig, type AppConfig } from "@/lib/client-config";
-import { getTopic, newId, saveSession, setSessionDisagreements } from "@/lib/db";
+import { getTopic, newId, saveSession, saveTopic, setSessionDisagreements } from "@/lib/db";
 import { browserSpeechIsWayOut, describeFailure, type Service } from "@/lib/failure-copy";
 import { extractHotwords } from "@/lib/hotwords";
 import { LIMITS } from "@/lib/limits";
 import { MicRecorder, recordingToClips } from "@/lib/mic";
+import { nextSchedule } from "@/lib/scheduler";
 import { countWords } from "@/lib/segment";
 import { browserSpeechSupported, LiveRecognizer, type LiveText } from "@/lib/speech";
 import { transcribeClips } from "@/lib/stt";
 import type { AnalysisResult, InputMode, Session } from "@/lib/types";
 import { errorMessage, formatClock, useLoaded } from "@/lib/use-loaded";
+import { countsOf } from "@/lib/verdict-copy";
 
 type Step = "capture" | "review" | "checking" | "failed";
 type Tab = "talk" | "type";
@@ -134,6 +136,12 @@ export function ExplainView({ topicId }: { topicId: string }) {
       };
       // A full disk must not cost the student the report they just paid for.
       await saveSession(session).catch(() => undefined);
+      // Schedule the next check: a clean one moves it further out, any flag brings it back.
+      await saveTopic({
+        ...topicState.data,
+        ...nextSchedule(topicState.data, countsOf(analysis).flagged, Date.now()),
+        updatedAt: Date.now(),
+      }).catch(() => undefined);
       setSessionId(session.id);
       setResult(analysis);
       setFailure(null);

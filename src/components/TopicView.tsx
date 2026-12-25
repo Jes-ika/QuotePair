@@ -4,22 +4,27 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 import { deleteTopic, getTopic, listSessions, saveTopic } from "@/lib/db";
+import { lineProgress } from "@/lib/progress";
 import { LIMITS } from "@/lib/limits";
+import { dueLabel } from "@/lib/scheduler";
 import { countWords, segmentText } from "@/lib/segment";
 import type { Session, Topic } from "@/lib/types";
 import { errorMessage, formatDate, useLoaded } from "@/lib/use-loaded";
 import { countsOf } from "@/lib/verdict-copy";
+import { ProgressView } from "./ProgressView";
 import { Button, ButtonLink, Callout, LoadingLine, PageTitle } from "./ui";
 
 interface TopicData {
   topic?: Topic;
   sessions: Session[];
+  /** When the topic was loaded: what "due" means here. */
+  now: number;
 }
 
 export function TopicView({ topicId }: { topicId: string }) {
   const load = useCallback(async (): Promise<TopicData> => {
     const [topic, sessions] = await Promise.all([getTopic(topicId), listSessions(topicId)]);
-    return { topic, sessions: sessions.reverse() };
+    return { topic, sessions: sessions.reverse(), now: Date.now() };
   }, [topicId]);
   const state = useLoaded(load);
   const router = useRouter();
@@ -70,6 +75,8 @@ export function TopicView({ topicId }: { topicId: string }) {
   }
 
   const checked = sessions.filter((session) => session.analysis);
+  const due = dueLabel(topic, state.data.now);
+  const progress = lineProgress(checked, topic.notes);
   // The same count the server makes before a check, so edited notes can never outgrow one.
   const draftLines = segmentText(draft).length;
   const draftTooLong = draftLines > LIMITS.notesMaxLines;
@@ -79,7 +86,7 @@ export function TopicView({ topicId }: { topicId: string }) {
       <PageTitle
         eyebrow={
           <>
-            Topic · {countWords(topic.notes)} words of notes
+            Topic · {countWords(topic.notes)} words of notes{due ? ` · next check ${due}` : ""}
           </>
         }
         title={topic.title}
@@ -143,6 +150,8 @@ export function TopicView({ topicId }: { topicId: string }) {
           </div>
         )}
       </section>
+
+      {progress ? <ProgressView progress={progress} /> : null}
 
       <section className="mt-10">
         <h2 className="font-serif text-xl text-ink">

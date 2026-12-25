@@ -47,6 +47,10 @@ export interface Topic {
   updatedAt: number;
   /** True for the sample topics offered on the home page. */
   seed?: boolean;
+  /** Leitner box after the last check, 1 to 5. Absent before the first check. */
+  box?: number;
+  /** When to explain this topic again, set after each check. See scheduler.ts. */
+  dueAt?: number;
 }
 
 export type InputMode = "voice" | "typed";

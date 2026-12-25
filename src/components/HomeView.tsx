@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useState } from "react";
 import { addSampleTopics, deleteTopic, listAnalysedSessions, listTopics } from "@/lib/db";
+import { dueLabel, isDue, sortForHome } from "@/lib/scheduler";
 import { countWords } from "@/lib/segment";
 import type { Topic } from "@/lib/types";
 import { useLoaded } from "@/lib/use-loaded";
@@ -12,6 +13,8 @@ interface HomeData {
   topics: Topic[];
   /** How many checks each topic has had. */
   checks: Map<string, number>;
+  /** When this list was loaded: what "due" means for it. */
+  now: number;
 }
 
 export function HomeView() {
@@ -19,7 +22,7 @@ export function HomeView() {
     const [topics, sessions] = await Promise.all([listTopics(), listAnalysedSessions()]);
     const checks = new Map<string, number>();
     for (const session of sessions) checks.set(session.topicId, (checks.get(session.topicId) ?? 0) + 1);
-    return { topics: topics.reverse(), checks };
+    return { topics: topics.reverse(), checks, now: Date.now() };
   }, []);
   const home = useLoaded(load);
   const [busy, setBusy] = useState(false);
@@ -32,7 +35,9 @@ export function HomeView() {
       </Callout>
     );
   }
-  const { topics, checks } = home.data;
+  const { topics, checks, now } = home.data;
+  const dueCount = topics.filter((topic) => isDue(topic, now)).length;
+  const sorted = sortForHome(topics, now);
 
   async function addSamples(): Promise<void> {
     setBusy(true);
@@ -58,7 +63,9 @@ export function HomeView() {
           <p className="mt-1 text-sm text-ink-soft">
             {topics.length === 0
               ? "Add the notes for something you need to know, then explain it from memory."
-              : "Pick a topic to explain it from memory and see where your notes disagree."}
+              : dueCount > 0
+                ? `${dueCount === 1 ? "One topic is" : `${dueCount} topics are`} due for a check — explain them from memory again.`
+                : "Pick a topic to explain it from memory and see where your notes disagree."}
           </p>
         </div>
         <ButtonLink href="/new">Add a topic</ButtonLink>
@@ -75,22 +82,31 @@ export function HomeView() {
             <ButtonLink href="/new" variant="secondary">
               Add my notes
             </ButtonLink>
-            <Button onClick={() => void addSamples()} disabled={busy}>
+            <ButtonLink href="/demo">See a demo check</ButtonLink>
+            <Button onClick={() => void addSamples()} disabled={busy} variant="secondary">
               {busy ? "Adding…" : "Try a sample topic"}
             </Button>
           </div>
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2">
-          {topics.map((topic) => (
+          {sorted.map((topic) => {
+            const done = checks.get(topic.id) ?? 0;
+            const due = dueLabel(topic, now);
+            return (
             <div key={topic.id} className="group relative rounded-xl border border-line bg-card p-4 transition-colors hover:border-ink-faint">
               <Link href={`/t/${topic.id}`} className="block no-underline">
                 <h2 className="pr-10 font-serif text-lg text-ink">{topic.title}</h2>
                 <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-ink-soft">{snippet(topic)}</p>
               </Link>
               <p className="tnum mt-3 text-xs text-ink-faint">
-                {countWords(topic.notes)} words of notes · {checks.get(topic.id) ?? 0}{" "}
-                {(checks.get(topic.id) ?? 0) === 1 ? "check" : "checks"}
+                {countWords(topic.notes)} words of notes · {done} {done === 1 ? "check" : "checks"}
+                {due ? (
+                  <>
+                    {" · "}
+                    <span className={isDue(topic, now) ? "text-warn" : undefined}>{due}</span>
+                  </>
+                ) : null}
               </p>
               <button
                 type="button"
@@ -101,7 +117,8 @@ export function HomeView() {
                 Delete
               </button>
             </div>
-          ))}
+            );
+          })}
           <button
             type="button"
             onClick={() => void addSamples()}
@@ -130,6 +147,15 @@ export function HomeView() {
             lines. A point that cannot be tied to a real line is thrown away, and the report says how many were.
           </p>
         </Callout>
+        <p className="mt-4 text-sm">
+          <Link
+            href="/demo"
+            className="underline decoration-line underline-offset-2 transition-colors hover:text-ink"
+          >
+            See one whole check with canned data
+          </Link>{" "}
+          — no key, nothing leaves the browser.
+        </p>
       </section>
     </div>
   );
